@@ -95,6 +95,18 @@ class Settings extends Model
     public bool $logInAlerts = false;
 
     /**
+     * Send slow runs and commands near their memory limit as well. Off by default, as nothing is broken yet: they show
+     * on the utility page and dashboard widget.
+     */
+    public bool $alertWarnings = false;
+
+    /**
+     * Send “back to normal” when a command that was failing, stuck, missed or overlapping is fine again. Off by default:
+     * alerts only go out when something is wrong.
+     */
+    public bool $alertRecovered = false;
+
+    /**
      * More regular expressions to mask in error and log messages before they’re saved, such as `/ACME-[0-9A-F]{32}/`,
      * on top of passwords, tokens, keys and credentials in URLs.
      *
@@ -185,6 +197,7 @@ class Settings extends Model
             [['keepDays'], 'integer', 'min' => 1],
             [['remindHours', 'stuckMinutes'], 'integer', 'min' => 0],
             [['memoryWarnPercent'], 'integer', 'min' => 0, 'max' => 100],
+            [['alertWarnings', 'alertRecovered'], 'boolean'],
         ];
     }
 }

@@ -49,6 +49,32 @@
 
 <hr>
 
+<h2>{{ 'What’s sent'|t('cron-guard') }}</h2>
+
+<p class="light">{{ 'Failed, stuck, missed and overlapping commands are always sent.'|t('cron-guard') }}</p>
+
+{{ forms.lightswitchField({
+	label: 'Slow runs and memory warnings'|t('cron-guard'),
+	instructions: 'They show on the Cron Guard utility and dashboard widget either way.'|t('cron-guard'),
+	id: 'alertWarnings',
+	name: 'alertWarnings',
+	on: settings.alertWarnings,
+	warning: m.warn('alertWarnings', overrides, configWarning),
+	disabled: 'alertWarnings' in overrides,
+}) }}
+
+{{ forms.lightswitchField({
+	label: 'Back to normal'|t('cron-guard'),
+	instructions: 'When a command that had a problem is fine again.'|t('cron-guard'),
+	id: 'alertRecovered',
+	name: 'alertRecovered',
+	on: settings.alertRecovered,
+	warning: m.warn('alertRecovered', overrides, configWarning),
+	disabled: 'alertRecovered' in overrides,
+}) }}
+
+<hr>
+
 <h2>{{ 'Health URL'|t('cron-guard') }}</h2>
 
 {{ forms.autosuggestField({

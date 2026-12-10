@@ -1,6 +1,6 @@
 # Configuration
 
-Where alerts go, the health URL token and the list of commands not to watch are on the settings page. Everything can also be set in `config/cron-guard.php`, which wins over the settings page. A field set there shows a warning and can't be changed in the control panel.
+Where alerts go, what's sent, the health URL token and the list of commands not to watch are on the settings page. Everything can also be set in `config/cron-guard.php`, which wins over the settings page. A field set there shows a warning and can't be changed in the control panel.
 
 ```php
 <?php
@@ -10,6 +10,8 @@ return [
     'chatWebhook' => '$SLACK_WEBHOOK_URL',
     'webhookUrl' => '',
     'healthToken' => '$CRON_GUARD_TOKEN',
+    'alertWarnings' => false,
+    'alertRecovered' => false,
     'ignore' => ['help', 'up', 'on', 'off', 'install/*', 'setup/*', 'migrate/*', 'project-config/*', 'plugin/*', 'clear-caches/*', 'cache/*', 'queue/listen', 'cron-guard/*'],
 
     // Config file only
@@ -47,6 +49,8 @@ return [
 | `memoryWarnPercent` | `85` | Percent of PHP's memory limit a run may use before its command is reported as near the limit. `0` turns it off. |
 | `allowOverlap` | `['queue/run']` | Commands meant to run more than once at a time, with `*` for any part, which aren't reported as overlapping. |
 | `logInAlerts` | `false` | Put the last few errors a failed run logged in alerts too, and all of them in the webhook's `log`. They're on the command's page either way. Secrets are masked, and email addresses in alerts. |
+| `alertWarnings` | `false` | Send slow runs and commands near their memory limit too. They're on the utility page and widget either way. |
+| `alertRecovered` | `false` | Send “back to normal” when a command that had a problem is fine again. |
 | `redact` | `[]` | More regular expressions to mask in error and log messages before they're saved, such as `'/ACME-[0-9A-F]{32}/'`. Passwords, tokens, keys and credentials in URLs are masked already. |
 | `checkFromWeb` | `true` | Run the check after control panel and site requests too, at most every five minutes. |
 | `emailTemplate` | | A site template for alert emails, in Twig or MJML. See [Email Templates](../guides/email-templates). |

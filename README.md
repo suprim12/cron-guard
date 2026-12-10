@@ -21,7 +21,7 @@ Most Craft sites have a few commands on a timer, such as `queue/run`, a nightly 
   - **Memory:** a run used 85% of PHP's memory limit, so it's close to being killed for running out.
   - With a failure, the errors and warnings Craft logged while it ran, so you can see why without opening log files.
   - **Cron isn't running:** every command with a schedule is overdue at once, so the crontab itself has most likely stopped.
-- **Sends each problem once.** Alerts go by email (HTML, with your own Twig or MJML template if you like), to Slack, Discord or Microsoft Teams, and to any webhook as JSON. A problem that's still there is sent again after 24 hours, and you get a message when it's back to normal.
+- **Sends each problem once.** Alerts go by email (HTML, with your own Twig or MJML template if you like), to Slack, Discord or Microsoft Teams, and to any webhook as JSON. A problem that's still there is sent again after 24 hours. Only what's broken is sent: slow runs, memory warnings and “back to normal” can be turned on in the settings.
 - **Health URL for uptime monitors.** It answers 200 while every command is fine and 503 when one isn't, and runs the check as well, so alerts go out even on a site nobody visits.
 
 ## Requirements

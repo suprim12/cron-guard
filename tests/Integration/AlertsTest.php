@@ -89,6 +89,38 @@ class AlertsTest extends TestCase
         $this->assertSame($b, $alert['problems'][0]['id']);
     }
 
+    public function testByDefaultOnlyWhatsBrokenIsSent(): void
+    {
+        $this->settings()->alertWarnings = false;
+        $this->settings()->alertRecovered = false;
+        $checker = $this->plugin()->checker;
+
+        $slow = $this->every(300, 6, 10, 2);
+        $slow[0]['seconds'] = 200;
+        $s = $this->command($slow);
+        $this->assertSame(Checker::SLOW, $this->statusOf($s)['state']);
+        $this->assertNull($checker->check([$s]), 'Slow isn’t sent.');
+
+        $failing = $this->every(300, 5);
+        $failing[0]['exitCode'] = 1;
+        $f = $this->command($failing);
+        $this->assertCount(1, $checker->check([$f])['problems']);
+
+        $this->addRun($f, ['ago' => 1]);
+        $this->assertNull($checker->check([$f]), 'Back to normal isn’t sent.');
+        $this->assertSame(Checker::OK, $this->statusOf($f)['state']);
+        $this->assertCount(1, $this->alerts);
+
+        // Failing again within the hour is flapping, as it would be after a “back to normal”.
+        $this->addRun($f, ['ago' => 0, 'exitCode' => 1]);
+        $this->assertNull($checker->check([$f]));
+        // An hour on, its next failure is sent.
+        $this->addRun($f, ['ago' => 1], time() + 2);
+        $checker->check([$f], time() + 3);
+        $this->addRun($f, ['ago' => 0, 'exitCode' => 1], time() + 3700);
+        $this->assertNotNull($checker->check([$f], time() + 3700));
+    }
+
     public function testRecovered(): void
     {
         $runs = $this->every(300, 5);

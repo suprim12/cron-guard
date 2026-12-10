@@ -218,6 +218,10 @@ class Checker extends Component
                 $quiet = $was !== null && str_ends_with($was, ':quiet');
                 $lastAlert = $status['alertedAt'] !== null ? $this->timestamp($status['alertedAt']) : null;
 
+                if (in_array($status['state'], self::WARNINGS, true) && !$settings->alertWarnings) {
+                    // Shown on the utility page and widget, not sent: nothing is broken yet.
+                    continue;
+                }
                 if (in_array($status['state'], self::PROBLEMS, true)) {
                     if ($recentlySent && $wasState !== $status['state']) {
                         continue;
@@ -236,6 +240,12 @@ class Checker extends Component
                         $changes[$status['id']] = [$status['state'], $now, true];
                     }
                 } elseif ($was !== null && $status['state'] !== self::MUTED) {
+                    if (!$settings->alertRecovered) {
+                        // Not sent. Keeping when it was reported means a failure again within the hour counts as
+                        // flapping, so a command that keeps failing and recovering isn’t sent every time.
+                        $changes[$status['id']] = [null, $lastAlert, false];
+                        continue;
+                    }
                     if ($batch) {
                         continue;
                     }

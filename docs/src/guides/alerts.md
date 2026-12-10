@@ -4,9 +4,11 @@
 
 - **A new problem**, once.
 - **The same problem again** after 24 hours if it's still there (`remindHours`; `0` sends it once).
-- **Back to normal** when a failed, missed or stuck command runs fine again. Slow runs and memory warnings don't get one: the next normal run just clears them.
+- **Back to normal** when a failed, missed, stuck or overlapping command runs fine again, with `alertRecovered` on. It's off by default: you only hear when something is wrong.
 
-Problems found in the same check go out together as one alert. A **muted** command never sends one.
+Slow runs and memory warnings show on the utility page and dashboard widget, but aren't sent unless `alertWarnings` is on, as nothing is broken yet.
+
+Problems found in the same check go out together as one alert. Right after a run, a new problem is sent at once unless an alert went out in the last five minutes; then it waits for the next check, every five minutes, so commands failing together arrive as one alert. A **muted** command never sends one.
 
 A command that fails again within an hour of being reported fixed is **flapping**, such as a queue that fails every other run. It isn't sent again until its reminder is due, and nor is its next fix, so a busy command can't flood your inbox.
 

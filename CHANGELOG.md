@@ -11,6 +11,7 @@
 - Mute a command for an hour, a day or a week, as well as until you turn it off. It’s watched again on its own when the time is up, and a problem still there is sent then.
 
 ### Changed
+- Alerts only go out when something is wrong: a command failed, got stuck, was missed or is overlapping. Slow runs and memory warnings show on the utility page and widget but aren't sent unless **Slow runs and memory warnings** is turned on, and “back to normal” isn't sent unless **Back to normal** is: both are under **What’s sent** on the settings page (`alertWarnings` and `alertRecovered` in the config file).
 - Alerts are batched. Commands back to normal go out together with the next full check, every few minutes, instead of one email each as they run. A new problem is still sent at once, but if an alert went out in the last five minutes it waits for that check too. When twenty commands fail or recover together, you get one alert instead of twenty.
 
 ### Fixed

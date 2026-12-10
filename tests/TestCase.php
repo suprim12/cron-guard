@@ -32,6 +32,9 @@ abstract class TestCase extends BaseTestCase
         parent::setUp();
         $this->original = clone $this->settings();
         Craft::$app->getCache()->delete('cron-guard:sent');
+        // Most tests check every kind of alert; the defaults have tests of their own.
+        $this->settings()->alertWarnings = true;
+        $this->settings()->alertRecovered = true;
         Event::on(Alerts::class, Alerts::EVENT_BEFORE_SEND, [$this, 'catchAlert']);
     }
 

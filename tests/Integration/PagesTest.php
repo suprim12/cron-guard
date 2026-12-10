@@ -99,10 +99,21 @@ class PagesTest extends TestCase
         $this->assertStringContainsString('chatWebhook', $html);
         $this->assertStringContainsString('migrate/*', $html);
         $this->assertStringContainsString('cron-guard/commands/test-alert', $html);
+        $this->assertStringContainsString('name="alertWarnings"', $html);
+        $this->assertStringContainsString('name="alertRecovered"', $html);
 
         $this->settings()->healthToken = 'cron-guard-test-token';
         $html = (string)$method->invoke($this->plugin());
         $url = \craft\helpers\UrlHelper::siteUrl(Craft::$app->getConfig()->getGeneral()->actionTrigger . '/cron-guard/health');
         $this->assertStringContainsString(htmlspecialchars($url), $html, 'The health URL on the site, not in the control panel.');
+    }
+
+    public function testWhatsSentSwitchesSave(): void
+    {
+        // As the settings page posts them, set the way Craft saves plugin settings.
+        $this->settings()->setAttributes(['alertWarnings' => '1', 'alertRecovered' => ''], false);
+        $this->assertTrue($this->settings()->alertWarnings);
+        $this->assertFalse($this->settings()->alertRecovered);
+        $this->assertTrue($this->settings()->validate(['alertWarnings', 'alertRecovered']));
     }
 }
