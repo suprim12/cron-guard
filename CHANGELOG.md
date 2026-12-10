@@ -12,10 +12,11 @@
 
 ### Changed
 - Alerts only go out when something is wrong: a command failed, got stuck, was missed or is overlapping. Slow runs and memory warnings show on the utility page and widget but aren't sent unless **Slow runs and memory warnings** is turned on, and “back to normal” isn't sent unless **Back to normal** is: both are under **What’s sent** on the settings page (`alertWarnings` and `alertRecovered` in the config file).
-- Alerts are batched. Commands back to normal go out together with the next full check, every few minutes, instead of one email each as they run. A new problem is still sent at once, but if an alert went out in the last five minutes it waits for that check too. When twenty commands fail or recover together, you get one alert instead of twenty.
+- Alerts are batched. Commands back to normal go out together with the next full check, every few minutes, instead of one email each as they run. A new problem is still sent at once, but if an alert went out in the last five minutes it waits for that check too. When twenty commands fail or recover together, you get one alert instead of twenty. When nothing else runs within a few minutes to start that check, it’s sent straight away.
 
 ### Fixed
-- Problems found before an email address or webhook was saved only went to the log, and weren’t sent once one was until their reminder a day later. They’re now sent with the next check.
+- Problems found before an email address or webhook was set up only went to the log, and weren’t sent once one was until their reminder a day later. They’re now sent with the next check, however the address or webhook arrives: the settings page, project config or an environment variable.
+- The health URL answered 503 for a slow run, which isn’t broken. Slow runs and memory warnings now only count with **Slow runs and memory warnings** turned on.
 - A command that failed within an hour of a slow-run alert wasn’t reported until a day later, as if it were flapping. It’s now sent straight away.
 - A command’s usual run time left out one of its runs after a run was killed, so its stuck time and the slow-run check could be off.
 - Each piece of code run with `php craft exec` was listed as a command of its own, such as `exec echo 1;`. `exec` is no longer watched, and the ones recorded are removed.

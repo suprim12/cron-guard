@@ -123,7 +123,6 @@ class Checker extends Component
             'lastRun' => $last,
             'lastOk' => $this->lastOk($runs),
             'usualDuration' => $usualDuration,
-            'copies' => 0,
             'log' => [],
             'state' => self::OK,
             'message' => '',
@@ -133,8 +132,7 @@ class Checker extends Component
         $message = '';
         $running = $last !== null && $last['exitCode'] === null;
         $stuckAfter = max($settings->stuckMinutes * 60, ($usualDuration ?? 0) * 5);
-        $copies = $this->runningCopies($runs, $now);
-        $status['copies'] = count($copies);
+        $copies = $this->runningCopies($runs, $now, $usualDuration);
         $memory = $lastFinished !== null ? $this->memoryUse($lastFinished) : null;
 
         if ($running && $settings->stuckMinutes > 0 && $now - $status['lastStart'] > $stuckAfter) {
@@ -204,35 +202,50 @@ class Checker extends Component
             $this->endMutes($now);
             $this->closeAbandoned($now);
             $statuses = $this->statuses($now);
+            if ($batch && !$this->canWait($statuses, $commandIds ?? [], $now)) {
+                // Nothing is likely to start the next full check soon, so this is it: what waits goes out now.
+                $batch = false;
+                $commandIds = null;
+            }
             $recentlySent = $batch && Craft::$app->getCache()->get(self::SENT_KEY) !== false;
+            $hasChannels = Plugin::getInstance()->alerts->hasChannels();
             $problems = [];
             $recovered = [];
             // What to remember for each command: [alertState, alertedAt], and whether it waits on the alert going out.
+            // Besides a state, alertState can be `state:quiet` (flapping, not sent), `state:logged` (found while
+            // alerts had nowhere to go but the log) and `fixed:state` (fine again, with “back to normal” not sent).
             $changes = [];
             foreach ($statuses as $status) {
                 if ($commandIds !== null && !in_array($status['id'], $commandIds, true)) {
                     continue;
                 }
                 $was = $status['alertState'];
+                $fixedFrom = $was !== null && str_starts_with($was, 'fixed:') ? substr($was, 6) : null;
+                if ($fixedFrom !== null) {
+                    $was = null;
+                }
                 $wasState = $was !== null ? explode(':', $was)[0] : null;
                 $quiet = $was !== null && str_ends_with($was, ':quiet');
+                $logged = $was !== null && str_ends_with($was, ':logged');
                 $lastAlert = $status['alertedAt'] !== null ? $this->timestamp($status['alertedAt']) : null;
+                $isProblem = $this->isAlerted($status);
 
-                if (in_array($status['state'], self::WARNINGS, true) && !$settings->alertWarnings) {
-                    // Shown on the utility page and widget, not sent: nothing is broken yet.
-                    continue;
-                }
-                if (in_array($status['state'], self::PROBLEMS, true)) {
-                    if ($recentlySent && $wasState !== $status['state']) {
+                if ($isProblem) {
+                    // Only logged so far, and there’s somewhere to send it now: it’s new.
+                    $isNew = $wasState !== $status['state'] || ($logged && $hasChannels);
+                    if ($recentlySent && $isNew) {
                         continue;
                     }
-                    if ($wasState === $status['state']) {
+                    if (!$isNew) {
                         if ($settings->remindHours > 0 && $lastAlert !== null && $now - $lastAlert > $settings->remindHours * 3600) {
                             $status['reminder'] = true;
                             $problems[] = $status;
                             $changes[$status['id']] = [$status['state'], $now, true];
                         }
-                    } elseif ($was === null && $lastAlert !== null && $now - $lastAlert < self::FLAP_SECONDS) {
+                    } elseif ($was === null && $lastAlert !== null && $now - $lastAlert < self::FLAP_SECONDS
+                        && ($fixedFrom === null || $fixedFrom === $status['state'])) {
+                        // Flapping: back within the hour after it was reported fixed, or the same problem again after
+                        // it was fixed without saying so. A different problem is news, and is sent.
                         $changes[$status['id']] = [$status['state'] . ':quiet', $lastAlert, false];
                     } else {
                         $status['reminder'] = false;
@@ -240,30 +253,25 @@ class Checker extends Component
                         $changes[$status['id']] = [$status['state'], $now, true];
                     }
                 } elseif ($was !== null && $status['state'] !== self::MUTED) {
-                    if (!$settings->alertRecovered) {
-                        // Not sent. Keeping when it was reported means a failure again within the hour counts as
-                        // flapping, so a command that keeps failing and recovering isn’t sent every time.
-                        $changes[$status['id']] = [null, $lastAlert, false];
+                    if ($logged || in_array($wasState, self::WARNINGS, true)) {
+                        // Never sent anywhere, or a slow run the next normal one just clears: nothing to report
+                        // fixed, so a failure next isn’t flapping and is sent.
+                        $changes[$status['id']] = [null, null, false];
+                    } elseif ($quiet || !$settings->alertRecovered) {
+                        $changes[$status['id']] = ['fixed:' . $wasState, $lastAlert, false];
+                    } elseif ($batch) {
+                        // Waits for the full check, so commands back to normal together go out as one alert.
                         continue;
-                    }
-                    if ($batch) {
-                        continue;
-                    }
-                    // A slow run isn’t something to recover from: the next normal one just clears it.
-                    if (!$quiet && !in_array($wasState, self::WARNINGS, true)) {
+                    } else {
                         $recovered[] = $status;
                         $changes[$status['id']] = [null, $now, true];
-                    } elseif ($quiet) {
-                        $changes[$status['id']] = [null, $lastAlert, false];
-                    } else {
-                        // Nothing was reported fixed, so a failure next isn’t flapping: it’s sent.
-                        $changes[$status['id']] = [null, null, false];
                     }
                 }
             }
 
             $alert = null;
             $delivered = true;
+            $loggedOnly = false;
             if ($problems || $recovered) {
                 // When everything with a schedule is overdue, cron itself has most likely stopped.
                 $scheduled = array_filter($statuses, fn($s) => $s['interval'] !== null && $s['state'] !== self::MUTED);
@@ -274,14 +282,19 @@ class Checker extends Component
                     'stopped' => count($scheduled) > 1 && count($overdue) === count($scheduled),
                 ];
                 $results = Plugin::getInstance()->alerts->send($alert);
-                // No channels means it went to the log; otherwise one channel taking it is enough.
-                $delivered = !$results || in_array(true, $results, true);
-                if ($delivered) {
+                // No channels means it went to the log, and is sent once there’s a channel; otherwise one channel
+                // taking it is enough.
+                $loggedOnly = $results === [];
+                $delivered = $loggedOnly || in_array(true, $results, true);
+                if ($delivered && !$loggedOnly) {
                     Craft::$app->getCache()->set(self::SENT_KEY, $now, self::CHECK_EVERY);
                 }
             }
 
             foreach ($changes as $id => [$state, $at, $needsDelivery]) {
+                if ($needsDelivery && $state !== null && $loggedOnly) {
+                    $state .= ':logged';
+                }
                 if ($delivered || !$needsDelivery) {
                     $this->remember($id, $state, $at);
                 }
@@ -291,6 +304,86 @@ class Checker extends Component
         } finally {
             $mutex->release($lock);
         }
+    }
+
+    /**
+     * Whether what a check after a run finds can wait for the next full check: another command is running now, or one
+     * runs at least every few minutes, so a full check comes soon. Otherwise waiting could take until the next hourly
+     * or daily run.
+     *
+     * @param array<int, array<string, mixed>> $statuses
+     * @param int[] $commandIds The commands being checked.
+     */
+    private function canWait(array $statuses, array $commandIds, int $now): bool
+    {
+        foreach ($statuses as $status) {
+            if (in_array($status['id'], $commandIds, true) || $status['state'] === self::MUTED) {
+                continue;
+            }
+            $running = $status['lastRun'] !== null && $status['lastRun']['exitCode'] === null && $now - $status['lastStart'] < 3600;
+            $frequent = $status['interval'] !== null && $status['interval'] <= self::CHECK_EVERY && $status['state'] !== self::OVERDUE;
+            if ($running || $frequent) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a command’s state is one alerts are sent for, and the health URL answers 503 for. Slow runs and memory
+     * warnings only are with `alertWarnings` on: they show on the utility page and widget either way.
+     *
+     * @param array<string, mixed> $status
+     */
+    public function isAlerted(array $status): bool
+    {
+        return in_array($status['state'], self::PROBLEMS, true)
+            && (Plugin::getInstance()->getSettings()->alertWarnings || !in_array($status['state'], self::WARNINGS, true));
+    }
+
+    /**
+     * Each state’s colour and label, for the utility and the widget.
+     *
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public function labels(): array
+    {
+        return [
+            self::OK => ['green', Craft::t('cron-guard', 'OK')],
+            self::FAILING => ['red', Craft::t('cron-guard', 'Failed')],
+            self::STUCK => ['red', Craft::t('cron-guard', 'Stuck')],
+            self::OVERDUE => ['red', Craft::t('cron-guard', 'Missed')],
+            self::SLOW => ['orange', Craft::t('cron-guard', 'Slow')],
+            self::OVERLAPPING => ['red', Craft::t('cron-guard', 'Overlapping')],
+            self::MEMORY => ['orange', Craft::t('cron-guard', 'Memory')],
+            self::LEARNING => ['light', Craft::t('cron-guard', 'Learning')],
+            self::IRREGULAR => ['light', Craft::t('cron-guard', 'No schedule')],
+            self::MUTED => ['disabled', Craft::t('cron-guard', 'Muted')],
+        ];
+    }
+
+    /**
+     * When any command last started, or null before the first.
+     *
+     * @param array<int, array<string, mixed>> $statuses
+     */
+    public function lastAny(array $statuses): ?int
+    {
+        return $statuses ? max(array_map(fn($s) => $s['lastStart'] ?? 0, $statuses)) : null;
+    }
+
+    /**
+     * Whether cron itself has most likely stopped, for the utility and widget: nothing has run for a day, though
+     * something should run more often than that.
+     *
+     * @param array<int, array<string, mixed>> $statuses
+     */
+    public function cronStopped(array $statuses, int $now): bool
+    {
+        $lastAny = $this->lastAny($statuses);
+
+        return $lastAny && $now - $lastAny > 86400 && array_filter($statuses, fn($s) => $s['interval'] && $s['interval'] < 86400);
     }
 
     /**
@@ -510,18 +603,30 @@ class Checker extends Component
 
     /**
      * A command’s runs going at the same time, newest first: open, running for a minute or more, and not known to
-     * have stopped. A process on another server can’t be asked, so it counts until it’s closed as killed.
+     * have stopped. A process that can’t be asked, such as one on another server or in another container, counts only
+     * for five times the command’s usual time and at least ten minutes, so a run killed there isn’t taken for a copy
+     * still going.
      *
      * @param array<int, array<string, mixed>> $runs
      * @return array<int, array<string, mixed>>
      */
-    public function runningCopies(array $runs, int $now): array
+    public function runningCopies(array $runs, int $now, ?float $usualDuration = null): array
     {
         $processes = Plugin::getInstance()->runs;
+        $unknownFor = max(600, ($usualDuration ?? 0) * 5);
 
-        return array_values(array_filter($runs, fn($run) => $run['exitCode'] === null
-            && $now - $this->timestamp($run['startedAt']) >= self::OVERLAP_SECONDS
-            && $processes->processRunning(isset($run['pid']) ? (int)$run['pid'] : null, $run['host'] ?? null) !== false));
+        return array_values(array_filter($runs, function($run) use ($now, $processes, $unknownFor) {
+            if ($run['exitCode'] !== null) {
+                return false;
+            }
+            $age = $now - $this->timestamp($run['startedAt']);
+            if ($age < self::OVERLAP_SECONDS) {
+                return false;
+            }
+            $running = $processes->processRunning(isset($run['pid']) ? (int)$run['pid'] : null, $run['host'] ?? null);
+
+            return $running === true || ($running === null && $age <= $unknownFor);
+        }));
     }
 
     /**

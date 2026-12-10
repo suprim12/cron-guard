@@ -28,8 +28,6 @@ class Redact
      * @var array<int, array{0: string, 1: string}>
      */
     private const PATTERNS = [
-        // password=…, "api_key": "…", token: …
-        ['/(?<![\w-])(' . self::SECRET_NAMES . ')(["\']?\s*[:=]\s*["\']?)(?!' . self::MASK . ')[^\s"\'&,;<>)}\]]+/i', '$1$2' . self::MASK],
         // ?key=… and &key=… in URLs, such as map and feed APIs.
         ['/([?&](?:key|sig|auth|code)=)[^\s"\'&#<>]+/i', '$1' . self::MASK],
         // Authorization: Bearer …, Basic …
@@ -54,6 +52,19 @@ class Redact
         if ($text === '') {
             return $text;
         }
+        // password=…, "api_key": "a quoted value", token: Bearer …: a quoted value up to its closing quote, and the
+        // secret after a scheme word rather than the word.
+        $text = preg_replace_callback(
+            '/(?<![\w-])(' . self::SECRET_NAMES . ')(["\']?\s*[:=]\s*)(?:(["\'])([^"\']*)\3|((?:Bearer|Basic|Token|Digest)\s+)?([^\s"\'&,;<>)}\]]+))/i',
+            function($m) {
+                if (($m[3] ?? '') !== '') {
+                    return $m[1] . $m[2] . $m[3] . ($m[4] === '' ? '' : self::MASK) . $m[3];
+                }
+
+                return $m[1] . $m[2] . ($m[5] ?? '') . self::MASK;
+            },
+            $text,
+        ) ?? $text;
         foreach (self::PATTERNS as [$pattern, $replacement]) {
             $text = preg_replace($pattern, $replacement, $text) ?? $text;
         }

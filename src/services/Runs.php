@@ -11,6 +11,7 @@ namespace suprim\cronguard\services;
 
 use Craft;
 use craft\db\Query;
+use craft\helpers\App;
 use craft\helpers\Db;
 use craft\helpers\StringHelper;
 use DateTime;
@@ -161,7 +162,7 @@ class Runs extends Component
                 $values['memoryLimit'] = $this->memoryLimit();
             }
             if ($this->logTarget !== null) {
-                $log = $this->finishLog();
+                $log = $this->finishLog($exitCode !== 0);
                 // Only a failed run keeps what was logged; one that ran fine doesn’t need it.
                 if ($exitCode !== 0 && $log) {
                     $values['log'] = RunLogTarget::encode($log);
@@ -205,10 +206,11 @@ class Runs extends Component
 
     /**
      * What was logged during the run, once the logger has passed on what it still holds, and stops keeping more.
+     * Nothing when `$keep` is false: a run that worked doesn’t keep its log.
      *
      * @return array<int, array{level: string, category: string, message: string}>
      */
-    private function finishLog(): array
+    private function finishLog(bool $keep): array
     {
         $target = $this->logTarget;
         $this->logTarget = null;
@@ -218,7 +220,7 @@ class Runs extends Component
         }
         unset(Craft::getLogger()->dispatcher->targets['cron-guard-run']);
 
-        return $target->entries();
+        return $keep ? $target->entries() : [];
     }
 
     /**
@@ -226,19 +228,9 @@ class Runs extends Component
      */
     public function memoryLimit(): ?int
     {
-        $value = trim((string)ini_get('memory_limit'));
-        if ($value === '' || $value === '-1') {
-            return null;
-        }
-        $bytes = (int)$value;
-        $bytes *= match (strtolower(substr($value, -1))) {
-            'g' => 1073741824,
-            'm' => 1048576,
-            'k' => 1024,
-            default => 1,
-        };
+        $bytes = App::phpConfigValueInBytes('memory_limit');
 
-        return $bytes > 0 ? $bytes : null;
+        return $bytes > 0 ? (int)$bytes : null;
     }
 
     /**

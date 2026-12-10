@@ -28,6 +28,8 @@ class RedactTest extends TestCase
             'GitHub' => ['Clone with ghp_abcdefghijklmnopqrstuvwxyz0123', 'Clone with ••••'],
             'AWS' => ['Key AKIAIOSFODNN7EXAMPLE was denied', 'Key •••• was denied'],
             'client_secret' => ['client_secret: Zm9vYmFy', 'client_secret: ••••'],
+            'quoted with spaces' => ['{"password": "correct horse battery"}', '{"password": "••••"}'],
+            'name then Bearer' => ['access_token: Bearer abcdef123456', 'access_token: Bearer ••••'],
         ];
     }
 

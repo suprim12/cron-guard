@@ -60,7 +60,7 @@ class CronGuardWidget extends Widget
         }
 
         $now = time();
-        $lastAny = $statuses ? max(array_map(fn($s) => $s['lastStart'] ?? 0, $statuses)) : null;
+        $lastAny = $checker->lastAny($statuses);
 
         return Craft::$app->getView()->renderTemplate('cron-guard/_widget', [
             'statuses' => $statuses,
@@ -68,8 +68,7 @@ class CronGuardWidget extends Widget
             'checker' => $checker,
             'lastAny' => $lastAny,
             'now' => $now,
-            // As on the utility: nothing has run for a day, though something should run more often than that.
-            'stopped' => $lastAny && $now - $lastAny > 86400 && array_filter($statuses, fn($s) => $s['interval'] && $s['interval'] < 86400),
+            'stopped' => $checker->cronStopped($statuses, $now),
         ]);
     }
 }

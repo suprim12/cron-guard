@@ -14,7 +14,6 @@ use craft\helpers\App;
 use craft\web\Controller;
 use suprim\cronguard\helpers\Redact;
 use suprim\cronguard\Plugin;
-use suprim\cronguard\services\Checker;
 use yii\web\NotFoundHttpException;
 use yii\web\Response;
 
@@ -40,7 +39,7 @@ class HealthController extends Controller
         $checker = Plugin::getInstance()->checker;
         $checker->checkIfDue();
         $statuses = $checker->statuses();
-        $problems = array_values(array_filter($statuses, fn($s) => in_array($s['state'], Checker::PROBLEMS, true)));
+        $problems = array_values(array_filter($statuses, fn($s) => $checker->isAlerted($s)));
 
         $response = $this->asJson([
             'status' => $problems ? 'problem' : 'ok',

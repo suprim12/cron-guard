@@ -59,6 +59,8 @@ class AlertsTest extends TestCase
         $failing[0]['exitCode'] = 1;
         $a = $this->command($failing);
         $b = $this->command($failing);
+        // Something running every minute, so a full check comes soon and what’s found after a run can wait for it.
+        $this->command($this->every(60, 6));
         $checker = $this->plugin()->checker;
         $this->assertCount(2, $checker->check([$a, $b])['problems']);
 
@@ -79,6 +81,7 @@ class AlertsTest extends TestCase
         $failing[0]['exitCode'] = 1;
         $a = $this->command($failing);
         $b = $this->command($failing);
+        $this->command($this->every(60, 6));
         $checker = $this->plugin()->checker;
 
         $this->assertNotNull($checker->check([$a], null, true), 'The first is sent at once.');
@@ -119,6 +122,83 @@ class AlertsTest extends TestCase
         $checker->check([$f], time() + 3);
         $this->addRun($f, ['ago' => 0, 'exitCode' => 1], time() + 3700);
         $this->assertNotNull($checker->check([$f], time() + 3700));
+    }
+
+    public function testADifferentProblemAfterAQuietFixIsSent(): void
+    {
+        $this->settings()->alertRecovered = false;
+        $checker = $this->plugin()->checker;
+        $id = $this->command($this->every(300, 5, 1000));
+        $this->assertSame(Checker::OVERDUE, $checker->check([$id])['problems'][0]['state']);
+
+        $this->addRun($id, ['ago' => 60]);
+        $this->assertNull($checker->check([$id]), 'Back to normal isn’t sent.');
+        $this->addRun($id, ['ago' => 0, 'exitCode' => 1]);
+        $alert = $checker->check([$id]);
+        $this->assertNotNull($alert, 'Missed, then failed: news, not flapping.');
+        $this->assertSame(Checker::FAILING, $alert['problems'][0]['state']);
+        $this->assertFalse($alert['problems'][0]['reminder']);
+    }
+
+    public function testAWarningNotSentStillClearsAFailure(): void
+    {
+        if (!\Craft::$app->getDb()->columnExists(\suprim\cronguard\services\Runs::TABLE_RUNS, 'memoryLimit')) {
+            $this->markTestSkipped('Run the 1.1.0 migrations first.');
+        }
+        $this->settings()->alertWarnings = false;
+        $this->settings()->alertRecovered = false;
+        $checker = $this->plugin()->checker;
+        $failing = $this->every(300, 5);
+        $failing[0]['exitCode'] = 1;
+        $id = $this->command($failing);
+        $checker->check([$id]);
+
+        // Fixed, but near its memory limit: no longer failing, and the warning isn’t sent.
+        $this->addRun($id, ['ago' => 1, 'memory' => 95, 'memoryLimit' => 100]);
+        $this->assertSame(Checker::MEMORY, $this->statusOf($id)['state']);
+        $this->assertNull($checker->check([$id]));
+        $this->assertStringStartsWith('fixed:', (string)(new \craft\db\Query())->from(\suprim\cronguard\services\Runs::TABLE_COMMANDS)->select('alertState')->where(['id' => $id])->scalar());
+    }
+
+    public function testProblemsOnlyLoggedAreSentOnceAChannelIsSetUp(): void
+    {
+        // No handler taking alerts and no channels: it only goes to the log.
+        \yii\base\Event::off(Alerts::class, Alerts::EVENT_BEFORE_SEND, [$this, 'catchAlert']);
+        $this->settings()->emails = '';
+        $this->settings()->chatWebhook = '';
+        $this->settings()->webhookUrl = '';
+        $checker = $this->plugin()->checker;
+        $failing = $this->every(300, 5);
+        $failing[0]['exitCode'] = 1;
+        $id = $this->command($failing);
+        $this->assertNotNull($checker->check([$id]));
+        $this->assertNull($checker->check([$id]), 'Logged once.');
+
+        // A channel arrives some other way than the settings page, such as an env var or project config.
+        \yii\base\Event::on(Alerts::class, Alerts::EVENT_BEFORE_SEND, [$this, 'catchAlert']);
+        $this->settings()->webhookUrl = 'https://example.com/hook';
+        $alert = $checker->check([$id]);
+        $this->assertNotNull($alert);
+        $this->assertFalse($alert['problems'][0]['reminder']);
+        $this->assertNull($checker->check([$id]), 'Then not again.');
+    }
+
+    public function testAfterARunWithNothingElseComingItSendsNow(): void
+    {
+        $failing = $this->every(3600, 5);
+        $failing[0]['exitCode'] = 1;
+        $a = $this->command($failing);
+        $b = $this->command($failing);
+        $checker = $this->plugin()->checker;
+        $others = array_filter($checker->statuses(), fn($s) => !in_array($s['id'], [$a, $b], true)
+            && (($s['interval'] !== null && $s['interval'] <= 300) || ($s['lastRun'] !== null && $s['lastRun']['exitCode'] === null)));
+        if ($others) {
+            $this->markTestSkipped('This site has commands running every few minutes, so checks after a run can wait.');
+        }
+        // An alert just went out, but nothing else runs soon to start the full check.
+        \Craft::$app->getCache()->set('cron-guard:sent', time(), 300);
+        $alert = $checker->check([$a], null, true);
+        $this->assertNotNull($alert, 'Not held for an hour.');
     }
 
     public function testRecovered(): void

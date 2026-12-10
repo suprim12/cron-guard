@@ -83,12 +83,13 @@ class CronGuardUtility extends Utility
         }
 
         $statuses = $checker->statuses();
-        $lastAny = $statuses ? max(array_map(fn($s) => $s['lastStart'] ?? 0, $statuses)) : null;
+        $lastAny = $checker->lastAny($statuses);
 
         return Craft::$app->getView()->renderTemplate('cron-guard/_utility', [
             'statuses' => $statuses,
             'checker' => $checker,
             'lastAny' => $lastAny,
+            'stopped' => $checker->cronStopped($statuses, time()),
             'problems' => Checker::PROBLEMS,
             'runsToLearn' => Checker::RUNS_TO_LEARN,
             'settings' => Plugin::getInstance()->getSettings(),

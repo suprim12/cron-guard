@@ -33,6 +33,16 @@ class Alerts extends Component
     public mixed $httpHandler = null;
 
     /**
+     * Whether alerts have somewhere to go besides the log: an email address, a chat channel or a webhook.
+     */
+    public function hasChannels(): bool
+    {
+        $settings = Plugin::getInstance()->getSettings();
+
+        return $settings->emailList() !== [] || (string)App::parseEnv($settings->chatWebhook) !== '' || (string)App::parseEnv($settings->webhookUrl) !== '';
+    }
+
+    /**
      * Sends an alert to every channel set up, and returns what each answered: true, or the error.
      *
      * @param array{problems: array<int, array<string, mixed>>, recovered: array<int, array<string, mixed>>, stopped: bool} $alert

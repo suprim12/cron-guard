@@ -31,7 +31,7 @@ class RunLogTarget extends Target
     /** Bytes a run’s log may take once saved, well inside MySQL’s 64 KB for a text column. */
     public const MAX_BYTES = 16384;
 
-    /** @var array<int, array{level: string, category: string, message: string}> */
+    /** @var array<int, array{level: string, category: string, message: mixed}> As logged: masked and made text when read. */
     private array $entries = [];
 
     public function init(): void
@@ -56,8 +56,9 @@ class RunLogTarget extends Target
             $this->entries[] = [
                 'level' => $level === Logger::LEVEL_ERROR ? 'error' : 'warning',
                 'category' => mb_substr((string)$category, 0, 120),
-                // Masked before it’s kept, so a secret in a message is never saved.
-                'message' => mb_substr(Redact::secrets($this->text($text)), 0, self::MESSAGE_LENGTH),
+                // Made text and masked only when read, which is only for a failed run: a run that logs thousands of
+                // warnings and works doesn’t pay for it.
+                'message' => $text instanceof Throwable ? $this->text($text) : $text,
             ];
         }
         if (count($this->entries) > self::KEEP) {
@@ -74,7 +75,12 @@ class RunLogTarget extends Target
      */
     public function entries(): array
     {
-        return $this->entries;
+        return array_map(fn($entry) => [
+            'level' => $entry['level'],
+            'category' => $entry['category'],
+            // Masked before it’s saved, so a secret in a message never is.
+            'message' => mb_substr(Redact::secrets($this->text($entry['message'])), 0, self::MESSAGE_LENGTH),
+        ], $this->entries);
     }
 
     /**

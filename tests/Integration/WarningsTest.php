@@ -91,7 +91,6 @@ class WarningsTest extends TestCase
         $id = $this->command($this->twoGoing());
         $status = $this->statusOf($id);
         $this->assertSame(Checker::OVERLAPPING, $status['state']);
-        $this->assertSame(2, $status['copies']);
         $this->assertStringStartsWith('is running 2 times at once, the oldest started 2.5 minutes ago', $status['message']);
 
         $checker = $this->plugin()->checker;
@@ -112,6 +111,26 @@ class WarningsTest extends TestCase
         $runs = $this->twoGoing();
         $runs[1]['pid'] = 2147483000;
         $this->assertNotSame(Checker::OVERLAPPING, $this->statusOf($this->command($runs))['state']);
+    }
+
+    public function testAKilledRunElsewhereStopsCountingAsACopy(): void
+    {
+        // A run on another server can’t be asked whether it’s still going: it counts for ten minutes at most.
+        $runs = $this->twoGoing();
+        $runs[1]['host'] = 'another-server';
+        $this->assertSame(Checker::OVERLAPPING, $this->statusOf($this->command($runs))['state']);
+        $runs[1]['ago'] = 700;
+        $this->assertNotSame(Checker::OVERLAPPING, $this->statusOf($this->command($runs))['state']);
+    }
+
+    public function testWarningsDontMakeTheHealthUrlFail(): void
+    {
+        $checker = $this->plugin()->checker;
+        $this->settings()->alertWarnings = false;
+        $this->assertFalse($checker->isAlerted(['state' => Checker::MEMORY]));
+        $this->assertTrue($checker->isAlerted(['state' => Checker::FAILING]));
+        $this->settings()->alertWarnings = true;
+        $this->assertTrue($checker->isAlerted(['state' => Checker::SLOW]));
     }
 
     public function testJustStartedIsntOverlapping(): void
