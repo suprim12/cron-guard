@@ -1,6 +1,6 @@
 # Release Notes for Cron Guard
 
-## Unreleased
+## 1.1.0 - 2026-12-11
 
 ### Added
 - A **Cron Guard** dashboard widget: whether every command is running as it should, the ones that need a look with what’s wrong, and when cron itself has most likely stopped. It’s there for people who can use the Cron Guard utility.
