@@ -53,6 +53,42 @@ class AlertsTest extends TestCase
         $this->assertNull($checker->check([$id], time() + 60 * 3600));
     }
 
+    public function testRecoveriesAfterRunsWaitForTheFullCheck(): void
+    {
+        $failing = $this->every(300, 5);
+        $failing[0]['exitCode'] = 1;
+        $a = $this->command($failing);
+        $b = $this->command($failing);
+        $checker = $this->plugin()->checker;
+        $this->assertCount(2, $checker->check([$a, $b])['problems']);
+
+        $this->addRun($a, ['ago' => 1]);
+        $this->addRun($b, ['ago' => 1]);
+        $this->assertNull($checker->check([$a], null, true), 'Back to normal waits.');
+        $this->assertNull($checker->check([$b], null, true));
+
+        $alert = $checker->check([$a, $b]);
+        $this->assertCount(2, $alert['recovered'], 'Both in one alert.');
+        $this->assertCount(2, $this->alerts);
+        $this->assertStringStartsWith('2 scheduled commands are back to normal', $this->alerts[1]->subject);
+    }
+
+    public function testNewProblemsAfterRunsWaitWhenAnAlertJustWentOut(): void
+    {
+        $failing = $this->every(300, 5);
+        $failing[0]['exitCode'] = 1;
+        $a = $this->command($failing);
+        $b = $this->command($failing);
+        $checker = $this->plugin()->checker;
+
+        $this->assertNotNull($checker->check([$a], null, true), 'The first is sent at once.');
+        $this->assertNull($checker->check([$b], null, true), 'The next waits for the full check.');
+
+        $alert = $checker->check([$a, $b]);
+        $this->assertCount(1, $alert['problems']);
+        $this->assertSame($b, $alert['problems'][0]['id']);
+    }
+
     public function testRecovered(): void
     {
         $runs = $this->every(300, 5);

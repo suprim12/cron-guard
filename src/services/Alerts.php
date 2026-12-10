@@ -131,7 +131,7 @@ class Alerts extends Component
 
         return count($alert['recovered']) === 1
             ? sprintf('%s is back to normal on %s', $alert['recovered'][0]['command'], $site)
-            : "Scheduled commands are back to normal on $site";
+            : sprintf('%d scheduled commands are back to normal on %s', count($alert['recovered']), $site);
     }
 
     /**

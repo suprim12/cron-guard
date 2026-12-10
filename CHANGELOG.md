@@ -10,6 +10,9 @@
 - Secrets are masked before error and log messages are saved: passwords, tokens and keys, credentials in URLs, and well-known key formats, with your own patterns in `redact`. Alerts and the health URL mask them in command names too, and shorten email addresses.
 - Mute a command for an hour, a day or a week, as well as until you turn it off. It’s watched again on its own when the time is up, and a problem still there is sent then.
 
+### Changed
+- Alerts are batched. Commands back to normal go out together with the next full check, every few minutes, instead of one email each as they run. A new problem is still sent at once, but if an alert went out in the last five minutes it waits for that check too. When twenty commands fail or recover together, you get one alert instead of twenty.
+
 ### Fixed
 - Problems found before an email address or webhook was saved only went to the log, and weren’t sent once one was until their reminder a day later. They’re now sent with the next check.
 - A command that failed within an hour of a slow-run alert wasn’t reported until a day later, as if it were flapping. It’s now sent straight away.

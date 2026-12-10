@@ -56,6 +56,9 @@ class Checker extends Component
     /** Seconds between checks started by visits and other commands. */
     private const CHECK_EVERY = 300;
 
+    /** Cache key for when an alert last went out, kept for {@see CHECK_EVERY}. */
+    private const SENT_KEY = 'cron-guard:sent';
+
     /**
      * The status of every command, problems first.
      *
@@ -181,10 +184,13 @@ class Checker extends Component
      * A command that fails again within an hour of being reported fixed is flapping: it isn’t sent again until its
      * reminder is due, and nor is its next recovery. What wasn’t delivered anywhere is tried again next time.
      *
+     * With `$batch`, what can wait is left for the next full check, so it goes out in one alert with everything else:
+     * commands back to normal, and new problems when an alert went out in the last few minutes.
+     *
      * @param int[]|null $commandIds Only these commands.
      * @return array{problems: array<int, array<string, mixed>>, recovered: array<int, array<string, mixed>>, stopped: bool}|false|null
      */
-    public function check(?array $commandIds = null, ?int $now = null): array|false|null
+    public function check(?array $commandIds = null, ?int $now = null, bool $batch = false): array|false|null
     {
         $now ??= time();
         $mutex = Craft::$app->getMutex();
@@ -198,6 +204,7 @@ class Checker extends Component
             $this->endMutes($now);
             $this->closeAbandoned($now);
             $statuses = $this->statuses($now);
+            $recentlySent = $batch && Craft::$app->getCache()->get(self::SENT_KEY) !== false;
             $problems = [];
             $recovered = [];
             // What to remember for each command: [alertState, alertedAt], and whether it waits on the alert going out.
@@ -212,6 +219,9 @@ class Checker extends Component
                 $lastAlert = $status['alertedAt'] !== null ? $this->timestamp($status['alertedAt']) : null;
 
                 if (in_array($status['state'], self::PROBLEMS, true)) {
+                    if ($recentlySent && $wasState !== $status['state']) {
+                        continue;
+                    }
                     if ($wasState === $status['state']) {
                         if ($settings->remindHours > 0 && $lastAlert !== null && $now - $lastAlert > $settings->remindHours * 3600) {
                             $status['reminder'] = true;
@@ -226,6 +236,9 @@ class Checker extends Component
                         $changes[$status['id']] = [$status['state'], $now, true];
                     }
                 } elseif ($was !== null && $status['state'] !== self::MUTED) {
+                    if ($batch) {
+                        continue;
+                    }
                     // A slow run isn’t something to recover from: the next normal one just clears it.
                     if (!$quiet && !in_array($wasState, self::WARNINGS, true)) {
                         $recovered[] = $status;
@@ -253,6 +266,9 @@ class Checker extends Component
                 $results = Plugin::getInstance()->alerts->send($alert);
                 // No channels means it went to the log; otherwise one channel taking it is enough.
                 $delivered = !$results || in_array(true, $results, true);
+                if ($delivered) {
+                    Craft::$app->getCache()->set(self::SENT_KEY, $now, self::CHECK_EVERY);
+                }
             }
 
             foreach ($changes as $id => [$state, $at, $needsDelivery]) {
@@ -306,11 +322,17 @@ class Checker extends Component
     }
 
     /**
-     * The check after a command finishes: that command at once, everything else every few minutes.
+     * The check after a command finishes: everything every few minutes, and in between that command, sending a new
+     * problem at once unless an alert has just gone out. The rest waits for the full check, so twenty commands back to
+     * normal, or failing together, arrive as one alert rather than twenty.
      */
     public function afterRun(int $commandId): void
     {
-        $this->check($this->claimDue() ? null : [$commandId]);
+        if ($this->claimDue()) {
+            $this->check();
+        } else {
+            $this->check([$commandId], null, true);
+        }
     }
 
     /**
