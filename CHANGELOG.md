@@ -1,6 +1,6 @@
 # Release Notes for Cron Guard
 
-## Unreleased
+## 1.1.1 - 2026-12-15
 
 ### Added
 - At most one alert an hour. The first problem is sent straight away, and what's found in the next hour goes out together in the next alert. A problem that fixes itself by then isn't sent at all. Set it under **What’s sent** on the settings page (`alertGapMinutes`; `0` sends each problem as it's found).
