@@ -35,6 +35,8 @@ abstract class TestCase extends BaseTestCase
         // Most tests check every kind of alert; the defaults have tests of their own.
         $this->settings()->alertWarnings = true;
         $this->settings()->alertRecovered = true;
+        // Each check sends what it finds; the gap between alerts has tests of its own.
+        $this->settings()->alertGapMinutes = 0;
         Event::on(Alerts::class, Alerts::EVENT_BEFORE_SEND, [$this, 'catchAlert']);
     }
 

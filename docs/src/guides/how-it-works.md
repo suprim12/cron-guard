@@ -23,7 +23,7 @@ You can also [set a schedule](../getting-started/configuration#when-to-set-a-sch
 | Status | When |
 |---|---|
 | **Failed** | The last run ended with a non-zero exit code or an exception, or was stopped before it finished. |
-| **Missed** | It hasn't started for longer than its schedule (or its longest usual gap) plus some slack: half the interval, at least 5 minutes and at most 2 hours. A command that runs every 5 minutes is missed after 10, a daily one after 26 hours. A command that's running right now is never missed. |
+| **Missed** | It hasn't started for longer than its schedule (or its longest usual gap) plus a whole interval, at least 5 minutes and at most 2 hours, so a run really was missed rather than started late. A command that runs every 15 minutes is missed after 30, a daily one after 26 hours. A command that's running right now is never missed, and nor is one waiting behind another command that's still going, such as the next in a line of commands cron runs one after another. |
 | **Stuck** | A run started more than 60 minutes ago (`stuckMinutes`), or five times its usual time if that's longer, and hasn't finished. |
 | **Overlapping** | Two or more runs of the command have been going for a minute or more at once: each run takes longer than the time between them, so they pile up. Runs on other servers count until they finish or are closed as stopped. `queue/run` is left out, as Craft runs several side by side (`allowOverlap`). |
 | **Slow** | The last run took three times its usual time, and over a minute longer. Needs five runs to compare with. |

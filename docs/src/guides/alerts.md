@@ -8,7 +8,7 @@
 
 Slow runs and memory warnings show on the utility page and dashboard widget, but aren't sent unless `alertWarnings` is on, as nothing is broken yet.
 
-Problems found in the same check go out together as one alert. Right after a run, a new problem is sent at once unless an alert went out in the last five minutes; then it waits for the next check, every five minutes, so commands failing together arrive as one alert. A **muted** command never sends one.
+At most **one alert an hour** goes out (`alertGapMinutes`). The first problem is sent straight away; what's found in the next hour goes out together in the next alert, and a problem that's fixed itself by then isn't sent at all. A **muted** command never sends one.
 
 A command that fails again within an hour of being reported fixed is **flapping**, such as a queue that fails every other run. It isn't sent again until its reminder is due, and nor is its next fix, so a busy command can't flood your inbox.
 

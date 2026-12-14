@@ -53,45 +53,6 @@ class AlertsTest extends TestCase
         $this->assertNull($checker->check([$id], time() + 60 * 3600));
     }
 
-    public function testRecoveriesAfterRunsWaitForTheFullCheck(): void
-    {
-        $failing = $this->every(300, 5);
-        $failing[0]['exitCode'] = 1;
-        $a = $this->command($failing);
-        $b = $this->command($failing);
-        // Something running every minute, so a full check comes soon and what’s found after a run can wait for it.
-        $this->command($this->every(60, 6));
-        $checker = $this->plugin()->checker;
-        $this->assertCount(2, $checker->check([$a, $b])['problems']);
-
-        $this->addRun($a, ['ago' => 1]);
-        $this->addRun($b, ['ago' => 1]);
-        $this->assertNull($checker->check([$a], null, true), 'Back to normal waits.');
-        $this->assertNull($checker->check([$b], null, true));
-
-        $alert = $checker->check([$a, $b]);
-        $this->assertCount(2, $alert['recovered'], 'Both in one alert.');
-        $this->assertCount(2, $this->alerts);
-        $this->assertStringStartsWith('2 scheduled commands are back to normal', $this->alerts[1]->subject);
-    }
-
-    public function testNewProblemsAfterRunsWaitWhenAnAlertJustWentOut(): void
-    {
-        $failing = $this->every(300, 5);
-        $failing[0]['exitCode'] = 1;
-        $a = $this->command($failing);
-        $b = $this->command($failing);
-        $this->command($this->every(60, 6));
-        $checker = $this->plugin()->checker;
-
-        $this->assertNotNull($checker->check([$a], null, true), 'The first is sent at once.');
-        $this->assertNull($checker->check([$b], null, true), 'The next waits for the full check.');
-
-        $alert = $checker->check([$a, $b]);
-        $this->assertCount(1, $alert['problems']);
-        $this->assertSame($b, $alert['problems'][0]['id']);
-    }
-
     public function testByDefaultOnlyWhatsBrokenIsSent(): void
     {
         $this->settings()->alertWarnings = false;
@@ -183,22 +144,23 @@ class AlertsTest extends TestCase
         $this->assertNull($checker->check([$id]), 'Then not again.');
     }
 
-    public function testAfterARunWithNothingElseComingItSendsNow(): void
+    public function testAtMostOneAlertAnHour(): void
     {
-        $failing = $this->every(3600, 5);
+        $this->settings()->alertGapMinutes = 60;
+        $failing = $this->every(300, 5);
         $failing[0]['exitCode'] = 1;
         $a = $this->command($failing);
-        $b = $this->command($failing);
         $checker = $this->plugin()->checker;
-        $others = array_filter($checker->statuses(), fn($s) => !in_array($s['id'], [$a, $b], true)
-            && (($s['interval'] !== null && $s['interval'] <= 300) || ($s['lastRun'] !== null && $s['lastRun']['exitCode'] === null)));
-        if ($others) {
-            $this->markTestSkipped('This site has commands running every few minutes, so checks after a run can wait.');
-        }
-        // An alert just went out, but nothing else runs soon to start the full check.
-        \Craft::$app->getCache()->set('cron-guard:sent', time(), 300);
-        $alert = $checker->check([$a], null, true);
-        $this->assertNotNull($alert, 'Not held for an hour.');
+        $this->assertCount(1, $checker->check([$a])['problems'], 'The first is sent at once.');
+
+        $b = $this->command($failing);
+        $c = $this->command($failing);
+        $this->assertNull($checker->check([$a, $b], time() + 600), 'Ten minutes on, it waits.');
+        // C is fine again before the hour is up, so it’s never sent.
+        $this->addRun($c, ['ago' => 0], time() + 3650);
+        $alert = $checker->check([$a, $b, $c], time() + 3700);
+        $this->assertSame([$b], array_column($alert['problems'], 'id'), 'An hour on, what’s still wrong goes out together.');
+        $this->assertCount(2, $this->alerts);
     }
 
     public function testRecovered(): void

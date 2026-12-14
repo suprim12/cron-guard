@@ -53,6 +53,20 @@
 
 <p class="light">{{ 'Failed, stuck, missed and overlapping commands are always sent.'|t('cron-guard') }}</p>
 
+{{ forms.textField({
+	label: 'Send at most one alert every'|t('cron-guard'),
+	instructions: 'Minutes. What’s found in between goes in the next alert, and what’s fine again by then isn’t sent. 0 sends each problem as it’s found.'|t('cron-guard'),
+	id: 'alertGapMinutes',
+	name: 'alertGapMinutes',
+	type: 'number',
+	min: 0,
+	size: 5,
+	value: settings.alertGapMinutes,
+	errors: settings.getErrors('alertGapMinutes'),
+	warning: m.warn('alertGapMinutes', overrides, configWarning),
+	disabled: 'alertGapMinutes' in overrides,
+}) }}
+
 {{ forms.lightswitchField({
 	label: 'Slow runs and memory warnings'|t('cron-guard'),
 	instructions: 'They show on the Cron Guard utility and dashboard widget either way.'|t('cron-guard'),

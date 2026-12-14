@@ -69,7 +69,8 @@ class Checker extends Component
         $now ??= time();
         $commands = (new Query())->from(Runs::TABLE_COMMANDS)->orderBy(['command' => SORT_ASC])->all();
         $runs = $this->recentRunsByCommand();
-        $statuses = array_map(fn($command) => $this->status($command, $runs[(int)$command['id']] ?? [], $now), $commands);
+        $openRuns = $this->openRuns();
+        $statuses = array_map(fn($command) => $this->status($command, $runs[(int)$command['id']] ?? [], $now, $openRuns), $commands);
         usort($statuses, fn($a, $b) => [$this->rank($a['state']), $a['command']] <=> [$this->rank($b['state']), $b['command']]);
 
         return $statuses;
@@ -82,7 +83,7 @@ class Checker extends Component
      * @param array<int, array<string, mixed>> $runs Its latest runs, newest first.
      * @return array<string, mixed>
      */
-    public function status(array $command, array $runs, int $now): array
+    public function status(array $command, array $runs, int $now, ?array $openRuns = null): array
     {
         $settings = Plugin::getInstance()->getSettings();
         $starts = array_map(fn($run) => $this->timestamp($run['startedAt']), $runs);
@@ -150,7 +151,8 @@ class Checker extends Component
             $error = rtrim((string)$lastFinished['error'], ". \t\r\n");
             $message = sprintf('failed with exit code %d%s', $lastFinished['exitCode'], $error !== '' ? ': ' . $error : '');
             $status['log'] = $this->runLog($lastFinished);
-        } elseif (!$running && $interval !== null && $status['lastStart'] !== null && $now - $status['lastStart'] > $longestGap + $this->grace($interval)) {
+        } elseif (!$running && $interval !== null && $status['lastStart'] !== null && $now - $status['lastStart'] > $longestGap + $this->grace($interval)
+            && !$this->waitingBehind($status['lastStart'], (int)$command['id'], $openRuns ?? $this->openRuns(), $now)) {
             $state = self::OVERDUE;
             $message = sprintf('hasn’t run for %s; it usually runs %s', $this->duration($now - $status['lastStart']), $this->every($interval));
         } elseif ($lastFinished !== null && $usualDuration !== null && count($durations) > self::RUNS_TO_LEARN
@@ -182,8 +184,8 @@ class Checker extends Component
      * A command that fails again within an hour of being reported fixed is flapping: it isn’t sent again until its
      * reminder is due, and nor is its next recovery. What wasn’t delivered anywhere is tried again next time.
      *
-     * With `$batch`, what can wait is left for the next full check, so it goes out in one alert with everything else:
-     * commands back to normal, and new problems when an alert went out in the last few minutes.
+     * At most one alert goes out every `alertGapMinutes`: what’s found in between waits for the next, and what’s fine
+     * again by then isn’t sent at all. `$batch` is no longer used, and is kept so calls to it still work.
      *
      * @param int[]|null $commandIds Only these commands.
      * @return array{problems: array<int, array<string, mixed>>, recovered: array<int, array<string, mixed>>, stopped: bool}|false|null
@@ -202,12 +204,6 @@ class Checker extends Component
             $this->endMutes($now);
             $this->closeAbandoned($now);
             $statuses = $this->statuses($now);
-            if ($batch && !$this->canWait($statuses, $commandIds ?? [], $now)) {
-                // Nothing is likely to start the next full check soon, so this is it: what waits goes out now.
-                $batch = false;
-                $commandIds = null;
-            }
-            $recentlySent = $batch && Craft::$app->getCache()->get(self::SENT_KEY) !== false;
             $hasChannels = Plugin::getInstance()->alerts->hasChannels();
             $problems = [];
             $recovered = [];
@@ -233,9 +229,6 @@ class Checker extends Component
                 if ($isProblem) {
                     // Only logged so far, and there’s somewhere to send it now: it’s new.
                     $isNew = $wasState !== $status['state'] || ($logged && $hasChannels);
-                    if ($recentlySent && $isNew) {
-                        continue;
-                    }
                     if (!$isNew) {
                         if ($settings->remindHours > 0 && $lastAlert !== null && $now - $lastAlert > $settings->remindHours * 3600) {
                             $status['reminder'] = true;
@@ -259,9 +252,6 @@ class Checker extends Component
                         $changes[$status['id']] = [null, null, false];
                     } elseif ($quiet || !$settings->alertRecovered) {
                         $changes[$status['id']] = ['fixed:' . $wasState, $lastAlert, false];
-                    } elseif ($batch) {
-                        // Waits for the full check, so commands back to normal together go out as one alert.
-                        continue;
                     } else {
                         $recovered[] = $status;
                         $changes[$status['id']] = [null, $now, true];
@@ -281,13 +271,22 @@ class Checker extends Component
                     'recovered' => $recovered,
                     'stopped' => count($scheduled) > 1 && count($overdue) === count($scheduled),
                 ];
-                $results = Plugin::getInstance()->alerts->send($alert);
-                // No channels means it went to the log, and is sent once there’s a channel; otherwise one channel
-                // taking it is enough.
-                $loggedOnly = $results === [];
-                $delivered = $loggedOnly || in_array(true, $results, true);
-                if ($delivered && !$loggedOnly) {
-                    Craft::$app->getCache()->set(self::SENT_KEY, $now, self::CHECK_EVERY);
+                $gap = $settings->alertGapMinutes * 60;
+                $lastSent = Craft::$app->getCache()->get(self::SENT_KEY);
+                if ($gap > 0 && is_int($lastSent) && $now - $lastSent >= 0 && $now - $lastSent < $gap) {
+                    // An alert went out less than alertGapMinutes ago: this waits for the next one, with whatever else
+                    // is found by then.
+                    $alert = null;
+                    $delivered = false;
+                } else {
+                    $results = Plugin::getInstance()->alerts->send($alert);
+                    // No channels means it went to the log, and is sent once there’s a channel; otherwise one channel
+                    // taking it is enough.
+                    $loggedOnly = $results === [];
+                    $delivered = $loggedOnly || in_array(true, $results, true);
+                    if ($delivered && !$loggedOnly && $gap > 0) {
+                        Craft::$app->getCache()->set(self::SENT_KEY, $now, $gap);
+                    }
                 }
             }
 
@@ -307,30 +306,6 @@ class Checker extends Component
     }
 
     /**
-     * Whether what a check after a run finds can wait for the next full check: another command is running now, or one
-     * runs at least every few minutes, so a full check comes soon. Otherwise waiting could take until the next hourly
-     * or daily run.
-     *
-     * @param array<int, array<string, mixed>> $statuses
-     * @param int[] $commandIds The commands being checked.
-     */
-    private function canWait(array $statuses, array $commandIds, int $now): bool
-    {
-        foreach ($statuses as $status) {
-            if (in_array($status['id'], $commandIds, true) || $status['state'] === self::MUTED) {
-                continue;
-            }
-            $running = $status['lastRun'] !== null && $status['lastRun']['exitCode'] === null && $now - $status['lastStart'] < 3600;
-            $frequent = $status['interval'] !== null && $status['interval'] <= self::CHECK_EVERY && $status['state'] !== self::OVERDUE;
-            if ($running || $frequent) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * Whether a command’s state is one alerts are sent for, and the health URL answers 503 for. Slow runs and memory
      * warnings only are with `alertWarnings` on: they show on the utility page and widget either way.
      *
@@ -340,6 +315,48 @@ class Checker extends Component
     {
         return in_array($status['state'], self::PROBLEMS, true)
             && (Plugin::getInstance()->getSettings()->alertWarnings || !in_array($status['state'], self::WARNINGS, true));
+    }
+
+    /**
+     * Runs going now, of commands that run one after another with others: not `allowOverlap` ones such as
+     * `queue/run`, which run beside everything else.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function openRuns(): array
+    {
+        $settings = Plugin::getInstance()->getSettings();
+        $runs = Plugin::getInstance()->runs;
+
+        return array_values(array_filter(
+            (new Query())->from(['r' => Runs::TABLE_RUNS])
+                ->innerJoin(['c' => Runs::TABLE_COMMANDS], '[[c.id]] = [[r.commandId]]')
+                ->select(['r.commandId', 'r.startedAt', 'r.pid', 'r.host', 'c.command', 'c.route'])
+                ->where(['r.exitCode' => null])
+                ->all(),
+            fn($run) => !$runs->isIgnored([$run['command'], $run['route']], $settings->allowOverlap),
+        ));
+    }
+
+    /**
+     * Whether a command that’s late is waiting behind another one still going, such as the next in a line of commands
+     * cron runs one after another when one before it takes longer than usual. It’s missed if it doesn’t run once that
+     * one finishes, or after three hours of waiting.
+     *
+     * @param array<int, array<string, mixed>> $openRuns
+     */
+    private function waitingBehind(int $lastStart, int $commandId, array $openRuns, int $now): bool
+    {
+        $processes = Plugin::getInstance()->runs;
+        foreach ($openRuns as $run) {
+            $started = $this->timestamp($run['startedAt']);
+            if ((int)$run['commandId'] !== $commandId && $started > $lastStart && $now - $started < 10800
+                && $processes->processRunning(isset($run['pid']) ? (int)$run['pid'] : null, $run['host'] ?? null) !== false) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -425,17 +442,13 @@ class Checker extends Component
     }
 
     /**
-     * The check after a command finishes: everything every few minutes, and in between that command, sending a new
-     * problem at once unless an alert has just gone out. The rest waits for the full check, so twenty commands back to
-     * normal, or failing together, arrive as one alert rather than twenty.
+     * The check after a command finishes: every command, so an alert that goes out has everything in it.
      */
     public function afterRun(int $commandId): void
     {
-        if ($this->claimDue()) {
-            $this->check();
-        } else {
-            $this->check([$commandId], null, true);
-        }
+        // Claimed too, so visits don’t check again straight after, and old runs are pruned.
+        $this->claimDue();
+        $this->check();
     }
 
     /**
@@ -533,11 +546,12 @@ class Checker extends Component
     }
 
     /**
-     * How late a run may be before it’s reported: half its interval, at least 5 minutes and at most 2 hours.
+     * How late a run may be before it’s reported missed: a whole interval, so a run really was missed rather than
+     * started late, at least 5 minutes and at most 2 hours.
      */
     public function grace(int $interval): int
     {
-        return (int)min(max($interval * 0.5, 300), 7200);
+        return (int)min(max($interval, 300), 7200);
     }
 
     /**

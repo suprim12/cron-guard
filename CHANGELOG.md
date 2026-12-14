@@ -1,5 +1,14 @@
 # Release Notes for Cron Guard
 
+## Unreleased
+
+### Added
+- At most one alert an hour. The first problem is sent straight away, and what's found in the next hour goes out together in the next alert. A problem that fixes itself by then isn't sent at all. Set it under **What’s sent** on the settings page (`alertGapMinutes`; `0` sends each problem as it's found).
+
+### Fixed
+- A busy stretch could send several alerts a minute, one for each command as it finished.
+- Commands that started late were reported as missed. A command is now missed only when a whole run didn't happen: it's late by at least its interval (at least 5 minutes, at most 2 hours). One waiting behind another command that's still running, such as the next in a line of commands cron runs one after another, isn't missed.
+
 ## 1.1.0 - 2026-12-11
 
 ### Added

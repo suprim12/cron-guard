@@ -49,6 +49,23 @@ class ScheduleTest extends TestCase
         $this->assertSame('hasn’t run for 10 minutes; it usually runs every 5 minutes', $status['message']);
     }
 
+    public function testLateIsntMissed(): void
+    {
+        // Every 15 minutes: missed once a whole run hasn’t happened, after 30 minutes, not 23.
+        $id = $this->command($this->every(900, 6, 23 * 60));
+        $this->assertSame(Checker::OK, $this->statusOf($id)['state']);
+        $id = $this->command($this->every(900, 6, 31 * 60));
+        $this->assertSame(Checker::OVERDUE, $this->statusOf($id)['state']);
+    }
+
+    public function testWaitingBehindAnotherCommandIsntMissed(): void
+    {
+        // Cron runs these one after another: the one before took longer than usual and is still going.
+        $late = $this->command($this->every(900, 6, 31 * 60));
+        $this->command([['ago' => 5 * 60, 'exitCode' => null, 'pid' => getmypid(), 'host' => (string)gethostname()], ...$this->every(900, 5, 20 * 60)]);
+        $this->assertSame(Checker::OK, $this->statusOf($late)['state']);
+    }
+
     public function testDailyGraceIsTwoHours(): void
     {
         $id = $this->command($this->every(86400, 5, 86400 + 7000));

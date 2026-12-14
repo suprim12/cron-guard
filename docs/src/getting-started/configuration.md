@@ -12,6 +12,7 @@ return [
     'healthToken' => '$CRON_GUARD_TOKEN',
     'alertWarnings' => false,
     'alertRecovered' => false,
+    'alertGapMinutes' => 60,
     'ignore' => ['help', 'up', 'on', 'off', 'install/*', 'setup/*', 'migrate/*', 'project-config/*', 'plugin/*', 'clear-caches/*', 'cache/*', 'queue/listen', 'cron-guard/*'],
 
     // Config file only
@@ -51,6 +52,7 @@ return [
 | `logInAlerts` | `false` | Put the last few errors a failed run logged in alerts too, and all of them in the webhook's `log`. They're on the command's page either way. Secrets are masked, and email addresses in alerts. |
 | `alertWarnings` | `false` | Send slow runs and commands near their memory limit too. They're on the utility page and widget either way. |
 | `alertRecovered` | `false` | Send “back to normal” when a command that had a problem is fine again. |
+| `alertGapMinutes` | `60` | At most one alert goes out in this many minutes, with everything found by then. What's fine again by then isn't sent. `0` sends each problem as it's found. |
 | `redact` | `[]` | More regular expressions to mask in error and log messages before they're saved, such as `'/ACME-[0-9A-F]{32}/'`. Passwords, tokens, keys and credentials in URLs are masked already. |
 | `checkFromWeb` | `true` | Run the check after control panel and site requests too, at most every five minutes. |
 | `emailTemplate` | | A site template for alert emails, in Twig or MJML. See [Email Templates](../guides/email-templates). |

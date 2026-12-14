@@ -107,6 +107,12 @@ class Settings extends Model
     public bool $alertRecovered = false;
 
     /**
+     * Minutes between alerts: at most one goes out in that time, with everything found by then. `0` sends each check’s
+     * alert as it’s found.
+     */
+    public int $alertGapMinutes = 60;
+
+    /**
      * More regular expressions to mask in error and log messages before they’re saved, such as `/ACME-[0-9A-F]{32}/`,
      * on top of passwords, tokens, keys and credentials in URLs.
      *
@@ -198,6 +204,7 @@ class Settings extends Model
             [['remindHours', 'stuckMinutes'], 'integer', 'min' => 0],
             [['memoryWarnPercent'], 'integer', 'min' => 0, 'max' => 100],
             [['alertWarnings', 'alertRecovered'], 'boolean'],
+            [['alertGapMinutes'], 'integer', 'min' => 0],
         ];
     }
 }
