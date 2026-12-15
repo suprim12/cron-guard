@@ -1,6 +1,6 @@
 # Release Notes for Cron Guard
 
-## Unreleased
+## 1.2.0 - 2026-12-16
 
 ### Added
 - Only send alerts from some environments, such as `production`, so staging doesn't send them too (**Only send from these environments**, `alertEnvironments`). Other environments record runs and log what's wrong.
