@@ -31,4 +31,7 @@ class AlertEvent extends Event
 
     /** Whether it’s a test sent from the settings page. */
     public bool $test = false;
+
+    /** Whether it’s the weekly summary, with only `subject` and `text`. */
+    public bool $summary = false;
 }

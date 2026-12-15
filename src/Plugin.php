@@ -37,7 +37,7 @@ use yii\web\Response;
  */
 class Plugin extends BasePlugin
 {
-    public string $schemaVersion = '1.1.0';
+    public string $schemaVersion = '1.2.0';
     public bool $hasCpSettings = true;
 
     /** Whether alerts had somewhere to go before the settings being saved. */
@@ -123,6 +123,8 @@ class Plugin extends BasePlugin
             'overrides' => array_keys(Craft::$app->getConfig()->getConfigFromFile('cron-guard')),
             // The site’s address, not the control panel’s: that may be on its own domain, or closed to all but some IPs.
             'healthUrl' => \craft\helpers\UrlHelper::siteUrl(Craft::$app->getConfig()->getGeneral()->actionTrigger . '/cron-guard/health'),
+            'environment' => Settings::environment(),
+            'pingUrl' => \craft\helpers\UrlHelper::siteUrl(Craft::$app->getConfig()->getGeneral()->actionTrigger . '/cron-guard/health/ping'),
         ]);
     }
 }

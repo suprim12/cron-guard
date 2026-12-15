@@ -13,9 +13,15 @@ return [
     'alertWarnings' => false,
     'alertRecovered' => false,
     'alertGapMinutes' => 60,
+    'failuresBeforeAlert' => 1,
+    'alertEnvironments' => 'production',
+    'weeklySummary' => false,
     'ignore' => ['help', 'up', 'on', 'off', 'install/*', 'setup/*', 'migrate/*', 'project-config/*', 'plugin/*', 'clear-caches/*', 'cache/*', 'queue/listen', 'cron-guard/*'],
 
     // Config file only
+    'commands' => [
+        'salesforce/*' => ['failuresBeforeAlert' => 3, 'emails' => 'dev@example.com'],
+    ],
     'schedules' => [
         'db/backup' => '1 day',
         'feed-me/feeds/queue --id=3' => '6 hours',
@@ -53,6 +59,10 @@ return [
 | `alertWarnings` | `false` | Send slow runs and commands near their memory limit too. They're on the utility page and widget either way. |
 | `alertRecovered` | `false` | Send “back to normal” when a command that had a problem is fine again. |
 | `alertGapMinutes` | `60` | At most one alert goes out in this many minutes, with everything found by then. What's fine again by then isn't sent. `0` sends each problem as it's found. |
+| `failuresBeforeAlert` | `1` | Runs that must fail in a row before a command is sent, for commands that sometimes fail once and work next time. They show as failed either way. |
+| `alertEnvironments` | | Environments that send alerts, such as `production`, from `CRAFT_ENVIRONMENT`. Others record runs and log what's wrong. Empty sends from every environment. |
+| `weeklySummary` | `false` | Send a summary each Monday from 8am, site time: runs and failures, what's wrong or muted now, and the slowest commands. |
+| `commands` | `[]` | Options for some commands, by command or route with `*` for any part: `failuresBeforeAlert`, and `emails`, `chatWebhook` and `webhookUrl` to send their alerts somewhere else. Config file only. |
 | `redact` | `[]` | More regular expressions to mask in error and log messages before they're saved, such as `'/ACME-[0-9A-F]{32}/'`. Passwords, tokens, keys and credentials in URLs are masked already. |
 | `checkFromWeb` | `true` | Run the check after control panel and site requests too, at most every five minutes. |
 | `emailTemplate` | | A site template for alert emails, in Twig or MJML. See [Email Templates](../guides/email-templates). |

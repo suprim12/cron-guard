@@ -32,6 +32,9 @@ class Runs extends Component
     public const TABLE_COMMANDS = '{{%cronguard_commands}}';
     public const TABLE_RUNS = '{{%cronguard_runs}}';
 
+    /** What was sent once only, such as each week’s summary: a unique name claims it, on any server. */
+    public const TABLE_SENT = '{{%cronguard_sent}}';
+
     /**
      * Commands never watched, whatever the settings say: the process `queue/run` starts for each job (Yii’s queue
      * isolates jobs), named by the job’s ID, so each job would be a command of its own. Its time is the run’s. And
@@ -51,6 +54,9 @@ class Runs extends Component
     private ?int $exitCode = null;
 
     private ?RunLogTarget $logTarget = null;
+
+    /** Heartbeats are recorded as commands named `heartbeat:<name>`: Craft’s own never have a colon. */
+    public const HEARTBEAT_PREFIX = 'heartbeat:';
 
     /** @var array<string, bool> Whether the tables have columns added since 1.0.0, until their migration has run. */
     private array $columns = [];
@@ -72,13 +78,15 @@ class Runs extends Component
         $controller = $event->action->controller;
         $route = $event->action->id === $controller->defaultAction ? $controller->getUniqueId() : $event->action->getUniqueId();
         $settings = Plugin::getInstance()->getSettings();
-        if ($this->isIgnored([$route, $event->action->getUniqueId()], [...self::NEVER_WATCHED, ...$settings->ignore])) {
+        $command = $this->commandName($route, Craft::$app->getRequest()->getParams());
+        if ($this->isIgnored([$route, $event->action->getUniqueId()], self::NEVER_WATCHED)
+            // The Don’t watch list matches the command as it’s run too, with its arguments, as Don’t watch adds it.
+            || $this->isIgnored([$route, $event->action->getUniqueId(), $command], $settings->ignore)) {
             return;
         }
         if (!$settings->watchInteractive && $this->isInteractive()) {
             return;
         }
-        $command = $this->commandName($route, Craft::$app->getRequest()->getParams());
 
         try {
             $commandId = $this->commandId($command, $route);
@@ -299,6 +307,28 @@ class Runs extends Component
     private function isInteractive(): bool
     {
         return defined('STDIN') && function_exists('stream_isatty') && @stream_isatty(STDIN);
+    }
+
+    /**
+     * Records a heartbeat from a job that isn’t a Craft command, such as a backup script, as a finished run of
+     * `heartbeat:<name>`, then checks it straight away. Its schedule is learnt like any command’s.
+     */
+    public function recordHeartbeat(string $name, int $exitCode = 0, ?float $seconds = null, ?string $error = null): int
+    {
+        $commandId = $this->commandId(self::HEARTBEAT_PREFIX . $name, rtrim(self::HEARTBEAT_PREFIX, ':'));
+        $now = microtime(true);
+        $seconds = $seconds !== null ? max(0.0, $seconds) : null;
+        Db::insert(self::TABLE_RUNS, [
+            'commandId' => $commandId,
+            'startedAt' => Db::prepareDateForDb(new DateTime('@' . (int)round($now - ($seconds ?? 0)))),
+            'finishedAt' => Db::prepareDateForDb(new DateTime('@' . (int)round($now))),
+            'durationMs' => $seconds !== null ? (int)round($seconds * 1000) : 0,
+            'exitCode' => $exitCode,
+            'error' => $error !== null && $error !== '' ? StringHelper::safeTruncate(Redact::secrets($error), 2000) : null,
+        ]);
+        Plugin::getInstance()->checker->afterRun($commandId);
+
+        return $commandId;
     }
 
     private function commandId(string $command, string $route): int

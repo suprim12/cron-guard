@@ -14,10 +14,12 @@ use craft\db\Query;
 use craft\helpers\DateTimeHelper;
 use craft\helpers\Db;
 use DateTime;
+use suprim\cronguard\helpers\Redact;
 use suprim\cronguard\Plugin;
 use Throwable;
 use yii\base\Component;
 use yii\db\Expression;
+use yii\db\IntegrityException;
 
 /**
  * Works out each command’s schedule from its runs, finds what’s wrong, and sends alerts once per problem.
@@ -129,6 +131,8 @@ class Checker extends Component
             'lastOk' => $this->lastOk($runs),
             'usualDuration' => $usualDuration,
             'log' => [],
+            // Finished runs in a row that failed, newest back.
+            'failures' => $this->failuresInARow($runs),
             'state' => self::OK,
             'message' => '',
         ];
@@ -300,6 +304,8 @@ class Checker extends Component
                 }
             }
 
+            $this->sendSummaryIfDue($now);
+
             return $alert;
         } finally {
             $mutex->release($lock);
@@ -314,8 +320,150 @@ class Checker extends Component
      */
     public function isAlerted(array $status): bool
     {
-        return in_array($status['state'], self::PROBLEMS, true)
-            && (Plugin::getInstance()->getSettings()->alertWarnings || !in_array($status['state'], self::WARNINGS, true));
+        $settings = Plugin::getInstance()->getSettings();
+        if (!in_array($status['state'], self::PROBLEMS, true)
+            || (!$settings->alertWarnings && in_array($status['state'], self::WARNINGS, true))) {
+            return false;
+        }
+        if ($status['state'] === self::FAILING && isset($status['failures'], $status['command'])) {
+            $needed = (int)($settings->commandOptions($status['command'], $status['route'] ?? null)['failuresBeforeAlert'] ?? $settings->failuresBeforeAlert);
+
+            return $status['failures'] >= max(1, $needed);
+        }
+
+        return true;
+    }
+
+    /**
+     * How many finished runs in a row failed, from the newest back.
+     *
+     * @param array<int, array<string, mixed>> $runs Newest first.
+     */
+    private function failuresInARow(array $runs): int
+    {
+        $count = 0;
+        foreach ($runs as $run) {
+            if ($run['exitCode'] === null) {
+                continue;
+            }
+            if ((int)$run['exitCode'] === 0) {
+                break;
+            }
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * Mutes a command for a while (`hour`, `day` or `week`) or until it’s turned off, or turns muting off.
+     */
+    public function mute(int $commandId, bool $muted, ?string $for = null): ?DateTime
+    {
+        $length = ['hour' => '1 hour', 'day' => '1 day', 'week' => '1 week'][(string)$for] ?? null;
+        $until = $muted && $length !== null ? new DateTime("+$length") : null;
+        $values = ['muted' => $muted, 'alertState' => null, 'alertedAt' => null];
+        if (Craft::$app->getDb()->columnExists(Runs::TABLE_COMMANDS, 'mutedUntil')) {
+            $values['mutedUntil'] = $until !== null ? Db::prepareDateForDb($until) : null;
+        }
+        Db::update(Runs::TABLE_COMMANDS, $values, ['id' => $commandId]);
+        Craft::$app->getCache()->delete('cron-guard:badge');
+
+        return $until;
+    }
+
+    /**
+     * Sends the weekly summary once, on Monday from 8am in the site’s time zone, with `weeklySummary` on. Claimed in
+     * the database first, so only one server or process sends it.
+     */
+    public function sendSummaryIfDue(int $now): bool
+    {
+        if (!Plugin::getInstance()->getSettings()->weeklySummary) {
+            return false;
+        }
+        $local = (new DateTime("@$now"))->setTimezone(new \DateTimeZone(Craft::$app->getTimeZone()));
+        if ((int)$local->format('N') !== 1 || (int)$local->format('G') < 8 || !Craft::$app->getDb()->tableExists(Runs::TABLE_SENT)) {
+            return false;
+        }
+        try {
+            Db::insert(Runs::TABLE_SENT, ['name' => 'summary:' . $local->format('o-\\WW')]);
+        } catch (IntegrityException) {
+            return false;
+        }
+        [$subject, $text] = $this->summary($now);
+        Plugin::getInstance()->alerts->sendSummary($subject, $text);
+
+        return true;
+    }
+
+    /**
+     * The week’s summary as [subject, text]: runs and failures, what’s wrong or muted now, and the slowest commands.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public function summary(int $now): array
+    {
+        $since = Db::prepareDateForDb(new DateTime('@' . ($now - 7 * 86400)));
+        $rows = (new Query())->from(['r' => Runs::TABLE_RUNS])
+            ->innerJoin(['c' => Runs::TABLE_COMMANDS], '[[c.id]] = [[r.commandId]]')
+            ->select([
+                'command' => 'c.command',
+                'runs' => 'COUNT(*)',
+                'failed' => 'SUM(CASE WHEN [[r.exitCode]] <> 0 THEN 1 ELSE 0 END)',
+                'longest' => 'MAX([[r.durationMs]])',
+            ])
+            ->where(['>=', 'r.startedAt', $since])
+            ->groupBy(['c.id', 'c.command'])
+            ->all();
+        $site = (string)(Craft::$app->getSystemName() ?: 'your site');
+        $runs = array_sum(array_column($rows, 'runs'));
+        $failed = array_filter($rows, fn($row) => (int)$row['failed'] > 0);
+        usort($failed, fn($a, $b) => (int)$b['failed'] <=> (int)$a['failed']);
+        $statuses = $this->statuses($now);
+        $wrong = array_filter($statuses, fn($s) => $this->isAlerted($s));
+        $muted = array_filter($statuses, fn($s) => $s['state'] === self::MUTED);
+        // A second or more: “up to under a second” says nothing.
+        $slowest = array_filter($rows, fn($row) => (int)$row['longest'] >= 1000);
+        usort($slowest, fn($a, $b) => (int)$b['longest'] <=> (int)$a['longest']);
+
+        $lines = [sprintf('In the last 7 days, %s ran %d time%s across %d command%s, and %d failed.',
+            $site, $runs, $runs === 1 ? '' : 's', count($rows), count($rows) === 1 ? '' : 's', (int)array_sum(array_column($rows, 'failed')))];
+        if ($wrong) {
+            $lines[] = '';
+            $lines[] = 'Needs a look now:';
+            foreach ($wrong as $s) {
+                $lines[] = '✗ ' . Redact::outgoing($s['command']) . ' ' . Redact::outgoing($s['message']) . '.';
+            }
+        }
+        if ($failed) {
+            $lines[] = '';
+            $lines[] = 'Failed this week:';
+            foreach (array_slice($failed, 0, 10) as $row) {
+                $lines[] = sprintf('• %s: %d of %d run%s', Redact::outgoing($row['command']), $row['failed'], $row['runs'], (int)$row['runs'] === 1 ? '' : 's');
+            }
+        }
+        if ($muted) {
+            $lines[] = '';
+            $lines[] = 'Muted:';
+            foreach ($muted as $s) {
+                $lines[] = '• ' . Redact::outgoing($s['command']) . ($s['mutedUntil'] ? ' until ' . Craft::$app->getFormatter()->asDatetime($s['mutedUntil'], 'short') : '');
+            }
+        }
+        if ($slowest) {
+            $lines[] = '';
+            $lines[] = 'Slowest:';
+            foreach (array_slice($slowest, 0, 5) as $row) {
+                $lines[] = sprintf('• %s: up to %s', Redact::outgoing($row['command']), $this->duration((int)$row['longest'] / 1000));
+            }
+        }
+        if (!$wrong && !$failed) {
+            $lines[] = '';
+            $lines[] = 'Everything ran as it should.';
+        }
+        $lines[] = '';
+        $lines[] = \craft\helpers\UrlHelper::cpUrl('utilities/cron-guard');
+
+        return ["Cron Guard’s week on $site", implode("\n", $lines)];
     }
 
     /**

@@ -67,6 +67,34 @@
 	disabled: 'alertGapMinutes' in overrides,
 }) }}
 
+{{ forms.textField({
+	label: 'Failures in a row before it’s sent'|t('cron-guard'),
+	instructions: 'For commands that sometimes fail once and work next time, such as one that calls another service. They show as failed either way.'|t('cron-guard'),
+	id: 'failuresBeforeAlert',
+	name: 'failuresBeforeAlert',
+	type: 'number',
+	min: 1,
+	size: 5,
+	value: settings.failuresBeforeAlert,
+	errors: settings.getErrors('failuresBeforeAlert'),
+	warning: m.warn('failuresBeforeAlert', overrides, configWarning),
+	disabled: 'failuresBeforeAlert' in overrides,
+}) }}
+
+{{ forms.textField({
+	label: 'Only send from these environments'|t('cron-guard'),
+	instructions: (environment
+		? 'Such as `production`, so staging doesn’t send alerts too. Others still record runs, and log what’s wrong. Empty sends from every environment. This one is `{env}`.'|t('cron-guard', { env: environment })
+		: 'Such as `production`, so staging doesn’t send alerts too. Empty sends from every environment. Set `CRAFT_ENVIRONMENT` in `.env` first: this one has no name, so nothing would be sent from it.'|t('cron-guard')),
+	id: 'alertEnvironments',
+	name: 'alertEnvironments',
+	value: settings.alertEnvironments,
+	placeholder: 'production',
+	errors: settings.getErrors('alertEnvironments'),
+	warning: m.warn('alertEnvironments', overrides, configWarning),
+	disabled: 'alertEnvironments' in overrides,
+}) }}
+
 {{ forms.lightswitchField({
 	label: 'Slow runs and memory warnings'|t('cron-guard'),
 	instructions: 'They show on the Cron Guard utility and dashboard widget either way.'|t('cron-guard'),
@@ -87,6 +115,16 @@
 	disabled: 'alertRecovered' in overrides,
 }) }}
 
+{{ forms.lightswitchField({
+	label: 'Weekly summary'|t('cron-guard'),
+	instructions: 'Each Monday morning: how the week went, what failed, what’s muted and the slowest commands.'|t('cron-guard'),
+	id: 'weeklySummary',
+	name: 'weeklySummary',
+	on: settings.weeklySummary,
+	warning: m.warn('weeklySummary', overrides, configWarning),
+	disabled: 'weeklySummary' in overrides,
+}) }}
+
 <hr>
 
 <h2>{{ 'Health URL'|t('cron-guard') }}</h2>
@@ -105,6 +143,7 @@
 }) }}
 {% if settings.healthToken %}
 	<p class="light smalltext"><code>{{ healthUrl }}{{ '?' in healthUrl ? '&' : '?' }}cronGuardToken=…</code></p>
+	<p class="light smalltext">{{ 'Jobs that aren’t Craft commands, such as a backup script, can call this as they finish, and are watched like a command:'|t('cron-guard') }}<br><code>{{ pingUrl }}{{ '?' in pingUrl ? '&' : '?' }}name=db-backup&amp;cronGuardToken=…</code></p>
 {% endif %}
 
 <hr>

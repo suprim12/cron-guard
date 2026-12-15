@@ -55,11 +55,14 @@ class Install extends Migration
         $this->createIndex(null, Runs::TABLE_RUNS, ['commandId', 'startedAt']);
         $this->addForeignKey(null, Runs::TABLE_RUNS, ['commandId'], Runs::TABLE_COMMANDS, ['id'], 'CASCADE');
 
+        m261216_000000_sent::createSentTable($this);
+
         return true;
     }
 
     public function safeDown(): bool
     {
+        $this->dropTableIfExists(Runs::TABLE_SENT);
         $this->dropTableIfExists(Runs::TABLE_RUNS);
         $this->dropTableIfExists(Runs::TABLE_COMMANDS);
 

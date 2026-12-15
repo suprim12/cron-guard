@@ -22,6 +22,10 @@ Click a command to see its last 100 runs: when each started, how long it took, h
 
 - **Mute** stops alerts for the command while it's still recorded, such as while you fix it, or for one you don't care about. Mute it for an hour, a day or a week, and it's watched again on its own afterwards, or until you turn it off with **Watch again**. A problem still there when a mute ends is sent then.
 - **Forget** removes the command and its runs. It comes back the next time it runs, which is useful after renaming one.
+- **Don't watch** adds the command to **Don't watch** on the settings page and forgets it, so it isn't recorded again.
+- **It runs every…** sets its schedule rather than learning it from four runs, for a command you know runs every 15 minutes, say. **Learn it from its runs** goes back.
+
+Don't watch and the schedule are for admins, on sites where settings can be changed (`allowAdminChanges`), unless `config/cron-guard.php` sets them.
 
 ## Dashboard widget
 

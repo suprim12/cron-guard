@@ -35,7 +35,41 @@
 			{{ hiddenInput('id', status.id) }}
 			<button type="submit" class="btn">{{ 'Forget'|t('cron-guard') }}</button>
 		</form>
+		{% set fromFile = craft.app.config.getConfigFromFile('cron-guard')|keys %}
+		{% set canChange = (currentUser.admin ?? false) and craft.app.config.general.allowAdminChanges %}
+		{% if canChange and 'ignore' not in fromFile %}
+			<form method="post" onsubmit="return confirm({{ 'Stop watching this command? It’s added to Don’t watch on the settings page, and its runs are forgotten.'|t('cron-guard')|json_encode }})">
+				{{ csrfInput() }}{{ actionInput('cron-guard/commands/ignore') }}
+				{{ hiddenInput('id', status.id) }}
+				<button type="submit" class="btn">{{ 'Don’t watch'|t('cron-guard') }}</button>
+			</form>
+		{% endif %}
 	</div>
+
+	{% if canChange and 'schedules' not in fromFile %}
+		<form method="post" class="flex" style="margin-bottom: 1.5rem;">
+			{{ csrfInput() }}{{ actionInput('cron-guard/commands/schedule') }}{{ redirectInput('utilities/cron-guard?command=' ~ status.id) }}
+			{{ hiddenInput('id', status.id) }}
+			{% if status.learnt %}
+				<label for="cg-every">{{ 'It runs every'|t('cron-guard') }}</label>
+				<input type="number" min="1" id="cg-every" name="every" class="text" size="4" value="{{ status.interval ? (status.interval % 86400 == 0 ? status.interval // 86400 : (status.interval % 3600 == 0 ? status.interval // 3600 : (status.interval / 60)|round)) }}">
+				<div class="select">
+					<select name="unit" aria-label="{{ 'Unit'|t('cron-guard') }}">
+						{% set unit = not status.interval ? 'minutes' : (status.interval % 86400 == 0 ? 'days' : (status.interval % 3600 == 0 ? 'hours' : 'minutes')) %}
+						<option value="minutes"{{ unit == 'minutes' ? ' selected' }}>{{ 'minutes'|t('cron-guard') }}</option>
+						<option value="hours"{{ unit == 'hours' ? ' selected' }}>{{ 'hours'|t('cron-guard') }}</option>
+						<option value="days"{{ unit == 'days' ? ' selected' }}>{{ 'days'|t('cron-guard') }}</option>
+					</select>
+				</div>
+				<button type="submit" class="btn">{{ 'Set schedule'|t('cron-guard') }}</button>
+				<span class="light smalltext">{{ 'Instead of learning it from its runs.'|t('cron-guard') }}</span>
+			{% else %}
+				{{ hiddenInput('every', 0) }}
+				<span class="light">{{ 'Its schedule is set, not learnt.'|t('cron-guard') }}</span>
+				<button type="submit" class="btn small">{{ 'Learn it from its runs'|t('cron-guard') }}</button>
+			{% endif %}
+		</form>
+	{% endif %}
 
 	<div class="cron-guard-table">
 		<table class="data fullwidth cron-guard-runs">

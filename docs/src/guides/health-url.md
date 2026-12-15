@@ -31,3 +31,19 @@ The token can also be sent as an `X-Cron-Guard-Token` header. Without a token se
 ```
 
 The response is never cached.
+
+## Heartbeats from other jobs
+
+Jobs that aren't Craft commands, such as a database backup script, can call the heartbeat URL as they finish. They're watched like a command: their schedule is learnt, and they're reported when they fail or stop calling. It uses the same token:
+
+```sh
+pg_dump … && curl -fsS "https://example.com/actions/cron-guard/health/ping?name=db-backup&cronGuardToken=$CRON_GUARD_TOKEN"
+```
+
+Add `code` (the job's exit code, `0` when it worked), `seconds` (how long it took) and `error` (what went wrong) if you like, as query or form parameters. A job that failed:
+
+```sh
+./backup.sh; curl -fsS -H "X-Cron-Guard-Token: $CRON_GUARD_TOKEN" --data "name=db-backup&code=$?" https://example.com/actions/cron-guard/health/ping
+```
+
+Each shows as `heartbeat:<name>` in **Utilities → Cron Guard**.

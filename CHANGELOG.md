@@ -2,12 +2,20 @@
 
 ## Unreleased
 
+### Added
+- Only send alerts from some environments, such as `production`, so staging doesn't send them too (**Only send from these environments**, `alertEnvironments`). Other environments record runs and log what's wrong.
+- Wait for failures in a row before a command is sent, for commands that sometimes fail once and work next time (**Failures in a row before it's sent**, `failuresBeforeAlert`).
+- Options for some commands in `config/cron-guard.php`: `failuresBeforeAlert`, and `emails`, `chatWebhook` and `webhookUrl` to send their alerts somewhere else (`commands`).
+- A **Mute for a day** link with each problem in alert emails. It asks before muting, works without signing in, and is good for a week.
+- **Don't watch** and **It runs every…** on a command's page, for admins: stop watching a command, or set its schedule rather than waiting for it to be learnt.
+- Heartbeats: jobs that aren't Craft commands, such as a backup script, call `actions/cron-guard/health/ping?name=…` as they finish, and are watched like a command.
+- A **Weekly summary** email each Monday morning, off by default: runs and failures, what needs a look or is muted, and the slowest commands.
+- Alert emails say which site sent them, such as `staging.example.com`, so staging and production can be told apart when they share a name. Email templates get it as `host`.
+
 ### Fixed
+- The Don't watch list only matched a command's route, so a command with its arguments, such as `feed-me/feeds/queue --id=3`, couldn't be left out on its own. It matches the whole command too.
 - Commands cron runs one after another, in a line, were still reported as missed when the line ran long. The check runs as each command ends, before the next one starts, so nothing was running at that moment. A late command is now waiting its turn while another command on the same schedule has run since it last did. Two more of its intervals on (at most two hours), it's missed anyway.
 - At most one alert an hour didn't hold when Craft's cache was cleared, or wasn't shared between cron and the web server. When the last alert went out is now read from the database.
-
-### Added
-- Alert emails say which site sent them, such as `staging.example.com`, so staging and production can be told apart when they share a name. Email templates get it as `host`.
 
 ## 1.1.1 - 2026-12-15
 

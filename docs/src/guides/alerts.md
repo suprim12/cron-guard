@@ -12,6 +12,31 @@ At most **one alert an hour** goes out (`alertGapMinutes`). The first problem is
 
 A command that fails again within an hour of being reported fixed is **flapping**, such as a queue that fails every other run. It isn't sent again until its reminder is due, and nor is its next fix, so a busy command can't flood your inbox.
 
+A command that fails now and then, such as one calling another service that sometimes times out, can wait for **failures in a row** before it's sent (`failuresBeforeAlert`, for every command or some in `commands`).
+
+## Only from production
+
+Set **Only send from these environments** to `production`, and staging and dev sites keep recording runs and showing them, but only log what's wrong. The environment is `CRAFT_ENVIRONMENT` from `.env`. A test alert is sent from any environment.
+
+## Some commands somewhere else
+
+Send some commands' alerts to other people or another channel in `config/cron-guard.php`. The ones that match get an alert of their own; everything else goes where the settings say:
+
+```php
+'commands' => [
+    'salesforce/*' => ['emails' => 'dev@example.com', 'failuresBeforeAlert' => 3],
+    'db/backup' => ['chatWebhook' => '$OPS_SLACK_WEBHOOK'],
+],
+```
+
+## Mute from the email
+
+Each problem in an alert email has a **Mute for a day** link. It opens a page on your site that asks first, so a mail scanner following links doesn't mute anything, and works without signing in for a week. It's signed with the site's security key.
+
+## Weekly summary
+
+Turn on **Weekly summary** for an email each Monday from 8am, site time: how many runs and failures there were, what needs a look or is muted now, and the slowest commands. It goes to the same places as alerts, once, however many servers you have.
+
 If an alert couldn't be delivered to any channel, for example because the mail server or webhook was down, it isn't marked as sent and goes out with the next check.
 
 ## Email

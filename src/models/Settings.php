@@ -11,6 +11,7 @@ namespace suprim\cronguard\models;
 
 use craft\base\Model;
 use craft\helpers\App;
+use suprim\cronguard\Plugin;
 
 /**
  * Where alerts go and what isn’t watched are on the settings page; the rest is for config/cron-guard.php.
@@ -113,6 +114,35 @@ class Settings extends Model
     public int $alertGapMinutes = 60;
 
     /**
+     * Runs of a command that must fail in a row before it’s sent, such as `2` for a command that talks to another
+     * service and sometimes just times out. They show as failed either way.
+     */
+    public int $failuresBeforeAlert = 1;
+
+    /**
+     * Environments that send alerts, such as `production`, one a line or separated by commas. Others record runs and
+     * show them, and only log what’s wrong. Empty sends from every environment.
+     */
+    public string $alertEnvironments = '';
+
+    /** Send a summary of the week each Monday morning: what failed, was missed or is muted, and the slowest commands. */
+    public bool $weeklySummary = false;
+
+    /**
+     * Options for some commands, by command or route, with `*` for any part: `failuresBeforeAlert`, and `emails`,
+     * `chatWebhook` and `webhookUrl` to send their alerts somewhere else. Config file only.
+     *
+     * ```php
+     * 'commands' => [
+     *     'salesforce/*' => ['failuresBeforeAlert' => 3, 'emails' => 'dev@example.com'],
+     * ],
+     * ```
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    public array $commands = [];
+
+    /**
      * More regular expressions to mask in error and log messages before they’re saved, such as `/ACME-[0-9A-F]{32}/`,
      * on top of passwords, tokens, keys and credentials in URLs.
      *
@@ -168,6 +198,58 @@ class Settings extends Model
     }
 
     /**
+     * Whether this environment sends alerts: every one when `alertEnvironments` is empty.
+     */
+    public function alertsFromHere(): bool
+    {
+        $allowed = array_map('strtolower', preg_split('/[\s,;]+/', (string)App::parseEnv($this->alertEnvironments), -1, PREG_SPLIT_NO_EMPTY));
+
+        return !$allowed || in_array(strtolower((string)self::environment()), $allowed, true);
+    }
+
+    /**
+     * This environment’s name, from `CRAFT_ENVIRONMENT` (or `ENVIRONMENT`). Not Craft’s own fallback to the host name,
+     * which web requests have and cron’s commands don’t.
+     */
+    public static function environment(): ?string
+    {
+        $env = App::env('CRAFT_ENVIRONMENT') ?? App::env('ENVIRONMENT');
+
+        return is_string($env) && $env !== '' ? $env : null;
+    }
+
+    /**
+     * A command’s own options from `commands`, the first pattern that matches each option winning.
+     *
+     * @return array<string, mixed>
+     */
+    public function commandOptions(string $command, ?string $route = null): array
+    {
+        $options = [];
+        $runs = Plugin::getInstance()->runs;
+        foreach ($this->commands as $pattern => $own) {
+            if (is_array($own) && $runs->isIgnored(array_filter([$command, $route]), [(string)$pattern])) {
+                $options += $own;
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * Valid email addresses in a list, one a line or separated by commas, with environment variables parsed.
+     *
+     * @return string[]
+     */
+    public static function parseEmails(string $emails): array
+    {
+        return array_values(array_filter(
+            preg_split('/[\s,;]+/', (string)App::parseEnv($emails), -1, PREG_SPLIT_NO_EMPTY),
+            fn($email) => filter_var($email, FILTER_VALIDATE_EMAIL),
+        ));
+    }
+
+    /**
      * @return string[]
      */
     public function emailList(): array
@@ -205,6 +287,9 @@ class Settings extends Model
             [['memoryWarnPercent'], 'integer', 'min' => 0, 'max' => 100],
             [['alertWarnings', 'alertRecovered'], 'boolean'],
             [['alertGapMinutes'], 'integer', 'min' => 0],
+            [['failuresBeforeAlert'], 'integer', 'min' => 1],
+            [['weeklySummary'], 'boolean'],
+            [['alertEnvironments'], 'string'],
         ];
     }
 }
