@@ -26,6 +26,7 @@ class EmailTest extends TestCase
     public function testOwnHtml(): void
     {
         $html = $this->plugin()->alerts->emailHtml($this->event());
+        $this->assertStringContainsString('(' . parse_url(\craft\helpers\UrlHelper::siteUrl(), PHP_URL_HOST) . ')', $html, 'Which install sent it.');
         $this->assertStringContainsString('feed-me/feeds/queue --id=3', $html);
         $this->assertStringContainsString('Failed', $html);
         $this->assertStringContainsString('Last ran fine', $html);

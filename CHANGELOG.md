@@ -1,5 +1,14 @@
 # Release Notes for Cron Guard
 
+## Unreleased
+
+### Fixed
+- Commands cron runs one after another, in a line, were still reported as missed when the line ran long. The check runs as each command ends, before the next one starts, so nothing was running at that moment. A late command is now waiting its turn while another command on the same schedule has run since it last did. Two more of its intervals on (at most two hours), it's missed anyway.
+- At most one alert an hour didn't hold when Craft's cache was cleared, or wasn't shared between cron and the web server. When the last alert went out is now read from the database.
+
+### Added
+- Alert emails say which site sent them, such as `staging.example.com`, so staging and production can be told apart when they share a name. Email templates get it as `host`.
+
 ## 1.1.1 - 2026-12-15
 
 ### Added

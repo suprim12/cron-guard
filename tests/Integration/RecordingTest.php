@@ -46,8 +46,8 @@ class RecordingTest extends TestCase
         $this->assertSame(1, (int)$run['exitCode']);
         $command = (new Query())->from(Runs::TABLE_COMMANDS)->where(['command' => $name])->one();
         $this->assertSame('users/activation-url', $command['route']);
-        // `failing:logged` when the site has nowhere to send alerts yet.
-        $this->assertStringStartsWith('failing', (string)$command['alertState'], 'Checked as it ended.');
+        // Its alert may be held by the site’s own alertGapMinutes, as this ran in a process of its own.
+        $this->assertSame(\suprim\cronguard\services\Checker::FAILING, $this->statusOf((int)$command['id'])['state'], 'Checked as it ended.');
     }
 
     public function testRecordsAnException(): void

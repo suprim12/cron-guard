@@ -287,6 +287,8 @@ class Alerts extends Component
             'stopped' => $event->stopped,
             'test' => $event->test,
             'siteName' => $this->siteName(),
+            // Which install sent it, such as staging or production, when they share a name.
+            'host' => (string)parse_url(UrlHelper::siteUrl(), PHP_URL_HOST),
             'url' => $this->link(),
         ];
     }

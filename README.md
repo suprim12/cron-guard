@@ -14,7 +14,7 @@ Most Craft sites have a few commands on a timer, such as `queue/run`, a nightly 
 - **Learns each schedule.** After four runs it knows a command runs every minute, every hour or every day. Commands run now and then, such as on deploy, are recognised as irregular and never reported missing.
 - **Tells you what's wrong.**
   - **Failed:** a run ended with an error.
-  - **Missed:** a whole run didn't happen: it's late by at least its interval (at least 5 minutes, at most 2 hours). A command waiting behind another one that's still running isn't missed.
+  - **Missed:** a whole run didn't happen: it's late by at least its interval (at least 5 minutes, at most 2 hours). A command waiting its turn in a line of commands that's running long isn't missed.
   - **Stuck:** a run started over an hour ago (or five times its usual time) and hasn't finished. This also catches runs killed for running out of memory or time.
   - **Overlapping:** runs of the command are piling up, each taking longer than the time between them.
   - **Slow:** a run took three times longer than usual.

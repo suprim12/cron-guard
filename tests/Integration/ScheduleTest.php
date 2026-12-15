@@ -66,6 +66,30 @@ class ScheduleTest extends TestCase
         $this->assertSame(Checker::OK, $this->statusOf($late)['state']);
     }
 
+    public function testBetweenCommandsInALineIsntMissed(): void
+    {
+        // The check runs as each command in the line ends, before the next starts: nothing is running then.
+        $late = $this->command($this->every(900, 6, 31 * 60));
+        $this->command($this->every(900, 6, 60));
+        $this->assertSame(Checker::OK, $this->statusOf($late)['state']);
+    }
+
+    public function testOtherSchedulesDontKeepACommandFromBeingMissed(): void
+    {
+        // Something running every minute isn’t in its line.
+        $late = $this->command($this->every(900, 6, 31 * 60));
+        $this->command($this->every(60, 6, 30));
+        $this->assertSame(Checker::OVERDUE, $this->statusOf($late)['state']);
+    }
+
+    public function testLeftOutOfItsLineIsMissedInTheEnd(): void
+    {
+        // The rest of its line keeps running without it: two more intervals on, it’s missed anyway.
+        $late = $this->command($this->every(900, 6, 61 * 60));
+        $this->command($this->every(900, 6, 60));
+        $this->assertSame(Checker::OVERDUE, $this->statusOf($late)['state']);
+    }
+
     public function testDailyGraceIsTwoHours(): void
     {
         $id = $this->command($this->every(86400, 5, 86400 + 7000));

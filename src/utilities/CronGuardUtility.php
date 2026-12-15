@@ -75,7 +75,9 @@ class CronGuardUtility extends Utility
                 unset($run);
 
                 return Craft::$app->getView()->renderTemplate('cron-guard/_command', [
-                    'status' => $checker->status($command, array_slice($runs, 0, Checker::RUNS_LOOKED_AT), time()),
+                    // From every command’s status, so a command waiting its turn in a line reads as it does in the list.
+                    'status' => current(array_filter($checker->statuses(), fn($s) => $s['id'] === (int)$id))
+                        ?: $checker->status($command, array_slice($runs, 0, Checker::RUNS_LOOKED_AT), time()),
                     'runs' => $runs,
                     'checker' => $checker,
                 ]);

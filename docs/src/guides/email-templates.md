@@ -24,6 +24,7 @@ It's rendered like any site template, with these variables:
 | `stopped` | `true` when every scheduled command is late at once: cron has most likely stopped. |
 | `test` | `true` for a test alert. |
 | `siteName` | The site's name. |
+| `host` | The site's host name, such as `staging.example.com`, so staging and production can be told apart. |
 | `url` | The address of **Utilities → Cron Guard**. |
 | `text` | The plain-text version of the alert. |
 

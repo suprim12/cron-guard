@@ -56,9 +56,6 @@ class Checker extends Component
     /** Seconds between checks started by visits and other commands. */
     private const CHECK_EVERY = 300;
 
-    /** Cache key for when an alert last went out, kept for {@see CHECK_EVERY}. */
-    private const SENT_KEY = 'cron-guard:sent';
-
     /**
      * The status of every command, problems first.
      *
@@ -69,8 +66,13 @@ class Checker extends Component
         $now ??= time();
         $commands = (new Query())->from(Runs::TABLE_COMMANDS)->orderBy(['command' => SORT_ASC])->all();
         $runs = $this->recentRunsByCommand();
-        $openRuns = $this->openRuns();
-        $statuses = array_map(fn($command) => $this->status($command, $runs[(int)$command['id']] ?? [], $now, $openRuns), $commands);
+        $statuses = array_map(fn($command) => $this->status($command, $runs[(int)$command['id']] ?? [], $now), $commands);
+        // A late command whose line of commands is still going isn’t missed: worked out once every status is known.
+        foreach ($statuses as $i => $status) {
+            if ($status['state'] === self::OVERDUE && $this->inBusyLine($status, $statuses, $now)) {
+                $statuses[$i] = $this->status($commands[$i], $runs[(int)$commands[$i]['id']] ?? [], $now, null, true);
+            }
+        }
         usort($statuses, fn($a, $b) => [$this->rank($a['state']), $a['command']] <=> [$this->rank($b['state']), $b['command']]);
 
         return $statuses;
@@ -81,9 +83,11 @@ class Checker extends Component
      *
      * @param array<string, mixed> $command A row of the commands table.
      * @param array<int, array<string, mixed>> $runs Its latest runs, newest first.
+     * @param array<int, array<string, mixed>>|null $openRuns No longer used.
+     * @param bool $waiting Whether it’s waiting its turn in a line of commands that’s still going, so not missed.
      * @return array<string, mixed>
      */
-    public function status(array $command, array $runs, int $now, ?array $openRuns = null): array
+    public function status(array $command, array $runs, int $now, ?array $openRuns = null, bool $waiting = false): array
     {
         $settings = Plugin::getInstance()->getSettings();
         $starts = array_map(fn($run) => $this->timestamp($run['startedAt']), $runs);
@@ -152,7 +156,7 @@ class Checker extends Component
             $message = sprintf('failed with exit code %d%s', $lastFinished['exitCode'], $error !== '' ? ': ' . $error : '');
             $status['log'] = $this->runLog($lastFinished);
         } elseif (!$running && $interval !== null && $status['lastStart'] !== null && $now - $status['lastStart'] > $longestGap + $this->grace($interval)
-            && !$this->waitingBehind($status['lastStart'], (int)$command['id'], $openRuns ?? $this->openRuns(), $now)) {
+            && !$waiting) {
             $state = self::OVERDUE;
             $message = sprintf('hasn’t run for %s; it usually runs %s', $this->duration($now - $status['lastStart']), $this->every($interval));
         } elseif ($lastFinished !== null && $usualDuration !== null && count($durations) > self::RUNS_TO_LEARN
@@ -272,8 +276,8 @@ class Checker extends Component
                     'stopped' => count($scheduled) > 1 && count($overdue) === count($scheduled),
                 ];
                 $gap = $settings->alertGapMinutes * 60;
-                $lastSent = Craft::$app->getCache()->get(self::SENT_KEY);
-                if ($gap > 0 && is_int($lastSent) && $now - $lastSent >= 0 && $now - $lastSent < $gap) {
+                $lastSent = $gap > 0 ? $this->lastSent() : null;
+                if ($lastSent !== null && $now - $lastSent >= 0 && $now - $lastSent < $gap) {
                     // An alert went out less than alertGapMinutes ago: this waits for the next one, with whatever else
                     // is found by then.
                     $alert = null;
@@ -284,9 +288,6 @@ class Checker extends Component
                     // taking it is enough.
                     $loggedOnly = $results === [];
                     $delivered = $loggedOnly || in_array(true, $results, true);
-                    if ($delivered && !$loggedOnly && $gap > 0) {
-                        Craft::$app->getCache()->set(self::SENT_KEY, $now, $gap);
-                    }
                 }
             }
 
@@ -318,40 +319,52 @@ class Checker extends Component
     }
 
     /**
-     * Runs going now, of commands that run one after another with others: not `allowOverlap` ones such as
-     * `queue/run`, which run beside everything else.
-     *
-     * @return array<int, array<string, mixed>>
+     * When an alert last went out, from what each command remembers, so it holds across servers, cache clears and
+     * cron and web requests alike. Problems only logged, with nowhere to send them, don’t count.
      */
-    public function openRuns(): array
+    private function lastSent(): ?int
     {
-        $settings = Plugin::getInstance()->getSettings();
-        $runs = Plugin::getInstance()->runs;
+        $last = (new Query())->from(Runs::TABLE_COMMANDS)
+            ->where(['not', ['alertedAt' => null]])
+            ->andWhere(['or', ['alertState' => null], ['not like', 'alertState', '%:logged', false]])
+            ->max('alertedAt');
 
-        return array_values(array_filter(
-            (new Query())->from(['r' => Runs::TABLE_RUNS])
-                ->innerJoin(['c' => Runs::TABLE_COMMANDS], '[[c.id]] = [[r.commandId]]')
-                ->select(['r.commandId', 'r.startedAt', 'r.pid', 'r.host', 'c.command', 'c.route'])
-                ->where(['r.exitCode' => null])
-                ->all(),
-            fn($run) => !$runs->isIgnored([$run['command'], $run['route']], $settings->allowOverlap),
-        ));
+        return $last ? $this->timestamp($last) : null;
     }
 
     /**
-     * Whether a command that’s late is waiting behind another one still going, such as the next in a line of commands
-     * cron runs one after another when one before it takes longer than usual. It’s missed if it doesn’t run once that
-     * one finishes, or after three hours of waiting.
+     * Whether a late command is waiting its turn in a line of commands cron runs one after another, while the line takes
+     * longer than usual: another command on the same schedule has started since this one last did, and is still going
+     * or finished in the last five minutes. Checks run as each command ends, before the next starts, so a line that’s
+     * going has nothing running at that moment. Two more of its intervals on (at most two hours) it’s missed anyway, so
+     * a command taken out of its line, or one of two that just share a schedule, is still reported.
      *
-     * @param array<int, array<string, mixed>> $openRuns
+     * @param array<string, mixed> $status
+     * @param array<int, array<string, mixed>> $statuses
      */
-    private function waitingBehind(int $lastStart, int $commandId, array $openRuns, int $now): bool
+    public function inBusyLine(array $status, array $statuses, int $now): bool
     {
+        $interval = $status['interval'];
+        if ($interval === null || $status['lastStart'] === null
+            || $now - $status['lastStart'] > $interval + $this->grace($interval) + min($interval * 2, 7200)) {
+            return false;
+        }
+        $settings = Plugin::getInstance()->getSettings();
         $processes = Plugin::getInstance()->runs;
-        foreach ($openRuns as $run) {
-            $started = $this->timestamp($run['startedAt']);
-            if ((int)$run['commandId'] !== $commandId && $started > $lastStart && $now - $started < 10800
-                && $processes->processRunning(isset($run['pid']) ? (int)$run['pid'] : null, $run['host'] ?? null) !== false) {
+        foreach ($statuses as $other) {
+            $run = $other['lastRun'];
+            if ($other['id'] === $status['id'] || $run === null || $other['interval'] === null
+                || abs($other['interval'] - $interval) > $interval * 0.2
+                || $other['lastStart'] <= $status['lastStart']
+                || $processes->isIgnored([$other['command'], $other['route']], $settings->allowOverlap)) {
+                continue;
+            }
+            if ($run['exitCode'] === null) {
+                if ($now - $other['lastStart'] < 10800
+                    && $processes->processRunning(isset($run['pid']) ? (int)$run['pid'] : null, $run['host'] ?? null) !== false) {
+                    return true;
+                }
+            } elseif ($run['finishedAt'] !== null && $now - $this->timestamp($run['finishedAt']) <= 300) {
                 return true;
             }
         }

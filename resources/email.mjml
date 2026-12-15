@@ -45,7 +45,7 @@
     </mj-section>
     <mj-section padding="12px 0 28px">
       <mj-column>
-        <mj-text font-size="12px" color="#7b8794">Sent by Cron Guard on {{ siteName }}.</mj-text>
+        <mj-text font-size="12px" color="#7b8794">Sent by Cron Guard on {{ siteName }}{% if host %} ({{ host }}){% endif %}.</mj-text>
       </mj-column>
     </mj-section>
   </mj-body>

@@ -146,6 +146,11 @@ class AlertsTest extends TestCase
 
     public function testAtMostOneAlertAnHour(): void
     {
+        $recent = (new \craft\db\Query())->from(\suprim\cronguard\services\Runs::TABLE_COMMANDS)
+            ->where(['>', 'alertedAt', \craft\helpers\Db::prepareDateForDb(new \DateTime('-1 hour'))])->exists();
+        if ($recent) {
+            $this->markTestSkipped('This site sent an alert of its own in the last hour.');
+        }
         $this->settings()->alertGapMinutes = 60;
         $failing = $this->every(300, 5);
         $failing[0]['exitCode'] = 1;
@@ -161,6 +166,20 @@ class AlertsTest extends TestCase
         $alert = $checker->check([$a, $b, $c], time() + 3700);
         $this->assertSame([$b], array_column($alert['problems'], 'id'), 'An hour on, what’s still wrong goes out together.');
         $this->assertCount(2, $this->alerts);
+    }
+
+    public function testTheGapHoldsWithoutTheCache(): void
+    {
+        $failing = $this->every(300, 5);
+        $failing[0]['exitCode'] = 1;
+        $a = $this->command($failing);
+        $checker = $this->plugin()->checker;
+        $this->assertNotNull($checker->check([$a]));
+
+        // The time of the last alert is in the database, so a cleared cache or another server doesn’t lose it.
+        $this->settings()->alertGapMinutes = 60;
+        $b = $this->command($failing);
+        $this->assertNull($checker->check([$a, $b], time() + 60));
     }
 
     public function testRecovered(): void
@@ -184,7 +203,8 @@ class AlertsTest extends TestCase
     {
         $failing = $this->every(300, 5);
         $failing[0]['exitCode'] = 2;
-        $ids = [$this->command($failing), $this->command($this->every(300, 6, 900))];
+        // Missed long enough that the other running on its schedule doesn’t count as its line still going.
+        $ids = [$this->command($failing), $this->command($this->every(300, 6, 1500))];
 
         $alert = $this->plugin()->checker->check($ids);
         $this->assertCount(2, $alert['problems']);
